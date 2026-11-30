@@ -33,11 +33,13 @@
     <button class="nav-item" data-panel="classes"><i class="fa-solid fa-chalkboard-user"></i> Classes</button>
     <button class="nav-item" data-panel="enrollment"><i class="fa-solid fa-file-signature"></i> Enrollment</button>
     <button class="nav-item" data-panel="academic-progress"><i class="fa-solid fa-chart-line"></i> Academic Progress</button>
+    <button class="nav-item" data-panel="attendance"><i class="fa-solid fa-clipboard-user"></i> Attendance</button>
     <button class="nav-item" data-panel="records"><i class="fa-solid fa-folder-open"></i> Records Management</button>
     <button class="nav-item" data-panel="fees"><i class="fa-solid fa-credit-card"></i> Fees</button>
     <button class="nav-item" data-panel="events"><i class="fa-solid fa-calendar-days"></i> Events &amp; Calendar</button>
+    <button class="nav-item" data-panel="messages"><i class="fa-solid fa-comments"></i> Messages</button>
     <button class="nav-item" data-panel="alerts"><i class="fa-solid fa-triangle-exclamation"></i> Emergency Alerts</button>
-    <button class="nav-item" data-panel="logs"><i class="fa-solid fa-clock-rotate-left"></i> Activity Logs</button>
+    <button class="nav-item" data-panel="logs"><i class="fa-solid fa-clock-rotate-left"></i> My Activity</button>
     <div class="sidebar-actions">
       <button class="nav-item logout" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
       <div class="settings-menu">
@@ -162,6 +164,11 @@
           <i class="fa-solid fa-user-shield"></i>
           <span>Admin Accounts</span>
           <span id="tabCountAdmin" class="badge" style="background:#E2E8F0; color:var(--ink); font-size:11px; padding:2px 7px;">0</span>
+        </button>
+        <button type="button" class="account-tab account-tab-pending" data-account-role="pending" style="padding:10px 18px; font-size:13.5px; font-weight:700; border:none; background:none; cursor:pointer; display:flex; align-items:center; gap:8px; border-bottom:3px solid transparent; color:var(--ink-muted); border-radius:8px 8px 0 0; transition:all 0.15s ease;">
+          <i class="fa-solid fa-hourglass-half"></i>
+          <span>Pending Approval</span>
+          <span id="tabCountPending" class="badge account-pending-count">0</span>
         </button>
       </div>
 
@@ -346,6 +353,40 @@
       </div>
     </section>
 
+    <section class="panel" id="panel-attendance">
+      <div class="toolbar">
+        <div>
+          <h1 style="margin:0;">Attendance</h1>
+          <p style="margin:4px 0 0; font-size:13.5px; color:var(--ink-muted);">View attendance by class and read weekly, monthly and yearly reports. Teachers mark attendance; this page is view-only.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="officeAttendanceDownload" hidden><i class="fa-solid fa-file-csv"></i> Download CSV</button>
+      </div>
+      <div class="record-category-tabs" role="tablist" aria-label="Attendance view">
+        <button type="button" class="record-category-tab active" data-attendance-view="day" role="tab" aria-selected="true"><i class="fa-solid fa-calendar-day"></i> Daily</button>
+        <button type="button" class="record-category-tab" data-attendance-view="week" role="tab" aria-selected="false"><i class="fa-solid fa-calendar-week"></i> Weekly report</button>
+        <button type="button" class="record-category-tab" data-attendance-view="month" role="tab" aria-selected="false"><i class="fa-solid fa-calendar-days"></i> Monthly report</button>
+        <button type="button" class="record-category-tab" data-attendance-view="year" role="tab" aria-selected="false"><i class="fa-solid fa-calendar"></i> Yearly report</button>
+      </div>
+      <div class="records-filterbar">
+        <label class="office-attendance-field">Class
+          <select id="officeAttendanceClass" aria-label="Class"></select>
+        </label>
+        <div class="office-attendance-period" role="group" aria-label="Period">
+          <button type="button" class="btn btn-ghost btn-sm" id="officeAttendancePrev" aria-label="Previous period"><i class="fa-solid fa-chevron-left"></i></button>
+          <input type="date" id="officeAttendanceDate" aria-label="Date" />
+          <span id="officeAttendancePeriodLabel" class="office-attendance-period-label" aria-live="polite"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="officeAttendanceNext" aria-label="Next period"><i class="fa-solid fa-chevron-right"></i></button>
+          <button type="button" class="btn btn-ghost btn-sm" id="officeAttendanceCurrent">Today</button>
+        </div>
+        <input type="search" id="officeAttendanceSearch" placeholder="Search student..." aria-label="Search students" />
+        <span id="officeAttendanceCount" class="records-result-count"></span>
+      </div>
+      <div id="officeAttendanceMessage" class="form-msg" aria-live="polite"></div>
+      <p id="officeAttendanceTeacher" class="office-attendance-teacher"></p>
+      <div id="officeAttendanceStats" class="stat-row office-attendance-stats"></div>
+      <div id="officeAttendanceTables"></div>
+    </section>
+
     <section class="panel" id="panel-records">
       <div class="toolbar">
         <div>
@@ -422,6 +463,51 @@
       </section>
     </section>
 
+    <section class="panel" id="panel-messages">
+      <div class="messenger-heading">
+        <div>
+          <h1>Messages</h1>
+          <p id="adminMessagesIntro">Chat with school administrators.</p>
+        </div>
+      </div>
+      <div class="teacher-messenger">
+        <aside class="messenger-sidebar" aria-label="Messages and contacts">
+          <div class="messenger-sidebar-heading"><h2>Chats</h2></div>
+          <label class="messenger-search">
+            <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            <input id="messageContactSearch" type="search" autocomplete="off" placeholder="Search administrators" aria-label="Search contacts" />
+          </label>
+          <div id="messageSearchResults" class="messenger-search-results" hidden></div>
+          <div class="messenger-section-label">Recent conversations</div>
+          <div id="inboxList" class="messenger-conversations" aria-live="polite"></div>
+        </aside>
+        <section class="messenger-main" aria-label="Conversation">
+          <div id="chatEmptyState" class="messenger-empty">
+            <div class="messenger-empty-icon"><i class="fa-regular fa-comments"></i></div>
+            <h2>Your messages</h2>
+            <p>Choose a conversation or search for an administrator to message.</p>
+          </div>
+          <div id="chatConversationView" class="messenger-conversation-view" hidden>
+            <div class="messenger-conversation-heading">
+              <span class="messenger-avatar" id="threadAvatar"><i class="fa-solid fa-user"></i></span>
+              <div class="messenger-thread-heading-copy">
+                <h2 id="threadWithName">Select a conversation</h2>
+                <p id="threadSubtitle"></p>
+              </div>
+            </div>
+            <div class="chat-thread" id="chatThread" role="log" aria-live="polite" aria-relevant="additions"></div>
+            <div id="messageFormMessage" class="messenger-status" role="status" aria-live="polite" hidden></div>
+            <form id="adminMessageForm">
+              <div class="chat-input-row">
+                <textarea id="chatInput" rows="1" maxlength="2000" placeholder="Write a message…" required disabled></textarea>
+                <button class="btn btn-primary messenger-send-button" id="sendChatBtn" data-requires="messages:manage" type="submit" aria-label="Send message" disabled><i class="fa-solid fa-paper-plane"></i></button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </section>
+
     <section class="panel" id="panel-alerts">
       <div class="alert-panel-heading" style="margin-bottom:18px;">
         <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
@@ -462,16 +548,11 @@
     </section>
 
     <section class="panel" id="panel-logs">
-      <div style="margin-bottom:20px;">
-        <h1 style="margin:0;">System Activity Logs</h1>
-        <p style="margin:4px 0 0; font-size:13.5px; color:var(--ink-muted);">Audit log of user actions and record updates.</p>
+      <div style="margin-bottom:16px;">
+        <h1 id="activityLogTitle" style="margin:0;">Activity Logs</h1>
+        <p id="activityLogIntro" style="margin:4px 0 0; font-size:13.5px; color:var(--ink-muted);">Sign-ins, record changes, approvals and more.</p>
       </div>
-      <div class="table-responsive">
-        <table>
-          <thead><tr><th>Timestamp</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
-          <tbody id="logsTbody"></tbody>
-        </table>
-      </div>
+      <div id="activityLogRoot"></div>
     </section>
 
     <section class="panel" id="panel-settings">
@@ -722,6 +803,8 @@
 <script src="../js/admin-classes.js"></script>
 <script src="../js/admin-permissions.js"></script>
 <script src="../js/admin-backup.js"></script>
+<script src="../js/admin-messages.js"></script>
+<script src="../js/admin-attendance.js"></script>
 <script src="../js/enrollment.js"></script>
 </body>
 </html>

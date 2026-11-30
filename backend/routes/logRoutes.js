@@ -1,8 +1,10 @@
 const router = require('express').Router();
-const { protect, allowRoles, requirePermission: P } = require('../middleware/auth');
+const { protect } = require('../middleware/auth');
 const ctrl = require('../controllers/logController');
 
-router.use(protect, allowRoles('admin', 'staff'), P('logs', 'view'));
+// Every account can read its own activity; admins with Activity Logs access can read everyone's
+// (decided in the controller).
+router.use(protect);
 router.get('/', ctrl.listLogs);
 
 module.exports = router;

@@ -3982,3 +3982,36 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .idle-signout-icon { width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(46, 125, 50, 0.1); color: var(--primary); font-size: 24px; }
 .idle-signout-popup h3 { margin: 0 0 8px; }
 .idle-signout-popup p { margin: 0 0 20px; color: var(--ink-muted); font-size: 14px; line-height: 1.55; }
+
+/* Accounts: Pending Approval tab count stands out while accounts are waiting. */
+.account-pending-count { background: #E2E8F0; color: var(--ink); font-size: 11px; padding: 2px 7px; }
+.account-pending-count.has-pending { background: #F59E0B; color: #fff; }
+.account-filterbar select[hidden] { display: none; }
+
+/* Office (admin & staff) read-only attendance page */
+.badge.excused { background: #E0F2FE; color: #0369A1; }
+.badge.unmarked { background: #F1F5F9; color: #64748B; }
+.office-attendance-field { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+.office-attendance-field[hidden] { display: none; }
+.records-filterbar .office-attendance-field input { flex: none; }
+.office-attendance-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 6px 0 18px; }
+.office-attendance-stats .stat-card { padding: 14px 16px; }
+.office-attendance-stats .stat-card.is-selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-surface); }
+.office-attendance-low { color: #B91C1C; font-weight: 700; }
+.office-attendance-field select { min-width: 160px; }
+.office-attendance-period { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.office-attendance-period input[type="date"] { flex: none; }
+.office-attendance-period-label { min-width: 150px; font-weight: 700; color: var(--ink); text-align: center; }
+.office-attendance-period-label:empty { display: none; }
+.office-attendance-teacher { margin: 0 0 10px; font-size: 13px; color: var(--ink-muted); }
+.office-attendance-teacher:empty { display: none; }
+.office-attendance-table-title { margin: 22px 0 10px; font-size: 15px; }
+.office-attendance-grid th.day-col, .office-attendance-grid td.day-col { text-align: center; white-space: nowrap; }
+.office-attendance-grid .badge { min-width: 26px; justify-content: center; }
+.form-msg.info { display: block; background: var(--bg-surface); border: 1px solid var(--border); color: var(--ink-muted); }
+
+/* Activity logs (every dashboard) */
+.activity-log-mine { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.activity-log-mine[hidden], .activity-log-filters [hidden] { display: none; }
+.records-filterbar .activity-log-mine input { flex: none; min-width: 0; width: auto; padding: 0; }
+.activity-log-more { display: flex; justify-content: center; margin-top: 14px; }

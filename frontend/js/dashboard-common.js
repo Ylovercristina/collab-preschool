@@ -27,7 +27,7 @@ let currentAccess = null; // { position, isSystemAdmin, permissions }
 const PANEL_MODULES = {
   admin: {
     overview: 'dashboard', users: 'users', students: 'students', classes: 'classes', enrollment: 'enrollment',
-    'academic-progress': 'progress', records: 'records', fees: 'fees', events: 'events', alerts: 'alerts', logs: 'logs',
+    'academic-progress': 'progress', attendance: 'attendance', records: 'records', fees: 'fees', events: 'events', messages: 'messages', alerts: 'alerts',
   },
   // Staff accounts use the same office panels; their permissions decide which ones they see.
   get staff() { return this.admin; },
@@ -261,6 +261,7 @@ function initSidebarNav() {
         item.classList.toggle('active', item === btn);
       });
       if (section === 'calendar') loadPersonalGoogleCalendarSettings();
+      if (section === 'activity') loadActivityLog('myActivityLog');
       if (typeof onSettingsSectionShown === 'function') onSettingsSectionShown(section);
     });
     // Registered second so it runs after the section opens (even when Integrations asks for a code).
@@ -1006,7 +1007,7 @@ document.addEventListener('change', (event) => {
   showDateErrorPopup(rejected);
 }, true);
 
-// ---------- New-message popups (teachers & parents) ----------
+// ---------- New-message popups (all dashboards with a Messages panel) ----------
 // Polls the inbox and pops up a notification when someone else sends a message.
 // Role scripts may define messagePopupIsThreadOpen(thread) and messagePopupOpenThread(thread).
 const MESSAGE_POPUP_POLL_MS = 5000;
@@ -1171,7 +1172,7 @@ function updateMessagesUnreadBadge(threads) {
 
 function initMessagePopups() {
   const me = Auth.getUser();
-  if (!me || !['teacher', 'parent'].includes(me.role)) return;
+  if (!me || !['admin', 'staff', 'teacher', 'parent'].includes(me.role)) return;
   if (!document.getElementById('panel-messages')) return;
   // Ask once, on the first interaction, so background tabs can show system notifications.
   if ('Notification' in window && Notification.permission === 'default') {
@@ -1233,6 +1234,128 @@ function escapeDashboardHtml(value = '') {
   return String(value).replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[character]);
+}
+
+// ---------- Activity logs (every dashboard) ----------
+// Every account sees its own activity. Admin accounts with Activity Logs access see everyone's,
+// with filters and an "Only my activity" option. The server decides which applies.
+const ACTIVITY_ROLE_LABELS = { admin: 'Admin', staff: 'Staff', teacher: 'Teacher', parent: 'Parent' };
+const activityLogViews = new Map(); // root element id -> view state
+
+function activityActionLabel(action = '') {
+  const text = String(action).replace(/-/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Activity';
+}
+
+// YYYY-MM-DD from a date input, as the start of that local day in ISO form.
+function activityDayStart(value, addDays = 0) {
+  if (!value) return '';
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day + addDays).toISOString();
+}
+
+function buildActivityLogView(root) {
+  const view = {
+    root, logs: [], hasMore: false, scope: 'mine', canSeeEveryone: false, actions: [], pages: 0, request: 0,
+  };
+  const id = root.id;
+  root.innerHTML = `
+    <div class="records-filterbar activity-log-filters">
+      <label class="activity-log-mine" hidden><input type="checkbox" data-activity="mine" /> Only my activity</label>
+      <input type="search" data-activity="q" data-everyone placeholder="Search name or email..." aria-label="Search by person" hidden />
+      <select data-activity="role" data-everyone aria-label="Filter by account type" hidden>
+        <option value="">All account types</option>
+        ${Object.entries(ACTIVITY_ROLE_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
+      </select>
+      <select data-activity="action" aria-label="Filter by action"><option value="">All actions</option></select>
+      <label class="office-attendance-field">From <input type="date" data-activity="from" aria-label="From date" /></label>
+      <label class="office-attendance-field">To <input type="date" data-activity="to" aria-label="To date" /></label>
+      <span class="records-result-count" data-activity="count"></span>
+    </div>
+    <div class="form-msg" data-activity="message" aria-live="polite"></div>
+    <div class="table-responsive">
+      <table>
+        <thead data-activity="head"></thead>
+        <tbody data-activity="body"></tbody>
+      </table>
+    </div>
+    <div class="activity-log-more"><button type="button" class="btn btn-ghost btn-sm" data-activity="more" hidden>Load more</button></div>
+  `;
+  const field = (name) => root.querySelector(`[data-activity="${name}"]`);
+  view.field = field;
+  let searchTimer = null;
+  const reload = () => loadActivityLog(id);
+  field('q').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(reload, 300);
+  });
+  ['mine', 'role', 'action', 'from', 'to'].forEach((name) => field(name).addEventListener('change', reload));
+  field('more').addEventListener('click', () => loadActivityLog(id, { more: true }));
+  activityLogViews.set(id, view);
+  return view;
+}
+
+function renderActivityLog(view) {
+  const { field } = view;
+  const showPerson = view.scope === 'all';
+  field('head').innerHTML = `<tr><th>When</th>${showPerson ? '<th>User</th>' : ''}<th>Action</th><th>Details</th></tr>`;
+  field('body').innerHTML = view.logs.length ? view.logs.map((log) => `
+    <tr>
+      <td data-label="When" style="white-space:nowrap; font-size:13px;"><i class="fa-regular fa-clock" style="color:var(--primary); margin-right:6px;"></i>${escapeDashboardHtml(new Date(log.createdAt).toLocaleString())}</td>
+      ${showPerson ? `<td data-label="User"><strong>${log.user ? escapeDashboardHtml(log.user.name) : 'System'}</strong> ${log.user ? `<span class="badge" style="background:#F1F5F9; color:var(--ink);">${escapeDashboardHtml(ACTIVITY_ROLE_LABELS[log.user.role] || log.user.role)}</span>` : ''}</td>` : ''}
+      <td data-label="Action">${escapeDashboardHtml(activityActionLabel(log.action))}</td>
+      <td data-label="Details">${log.details ? escapeDashboardHtml(log.details) : '—'}</td>
+    </tr>
+  `).join('') : `<tr><td colspan="${showPerson ? 4 : 3}"><div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>No activity found.</p></div></td></tr>`;
+  field('count').textContent = `${view.logs.length}${view.hasMore ? '+' : ''} entr${view.logs.length === 1 ? 'y' : 'ies'}`;
+  field('more').hidden = !view.hasMore;
+
+  // Filters that only make sense when viewing everyone.
+  view.root.querySelector('.activity-log-mine').hidden = !view.canSeeEveryone;
+  view.root.querySelectorAll('[data-everyone]').forEach((element) => { element.hidden = !showPerson; });
+  const actionSelect = field('action');
+  const current = actionSelect.value;
+  actionSelect.innerHTML = `<option value="">All actions</option>${view.actions.map((action) => `<option value="${escapeDashboardHtml(action)}">${escapeDashboardHtml(activityActionLabel(action))}</option>`).join('')}`;
+  actionSelect.value = view.actions.includes(current) ? current : '';
+  if (typeof onActivityLogScope === 'function') onActivityLogScope(view.scope, view.canSeeEveryone);
+}
+
+// Loads (or refreshes) the activity log inside the element with this id.
+// { more: true } appends the next page; { refresh: true } is the background refresh and
+// leaves the list alone once the user has loaded extra pages.
+async function loadActivityLog(rootId, { more = false, refresh = false } = {}) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  const view = activityLogViews.get(rootId) || buildActivityLogView(root);
+  if (refresh && view.pages > 1) return;
+  const { field } = view;
+  const params = new URLSearchParams();
+  if (field('mine').checked) params.set('scope', 'mine');
+  if (!field('q').hidden && field('q').value.trim()) params.set('q', field('q').value.trim());
+  if (!field('role').hidden && field('role').value) params.set('role', field('role').value);
+  if (field('action').value) params.set('action', field('action').value);
+  if (field('from').value) params.set('from', activityDayStart(field('from').value));
+  if (field('to').value) params.set('to', activityDayStart(field('to').value, 1));
+  if (more && view.logs.length) params.set('before', view.logs[view.logs.length - 1].createdAt);
+
+  const request = ++view.request;
+  try {
+    const data = await api.get(`/logs?${params.toString()}`);
+    if (request !== view.request) return; // a newer request replaced this one
+    view.logs = more ? view.logs.concat(data.logs) : data.logs;
+    view.pages = more ? view.pages + 1 : 1;
+    view.hasMore = data.hasMore;
+    view.scope = data.scope;
+    view.canSeeEveryone = data.canSeeEveryone;
+    view.actions = data.actions;
+    field('message').className = 'form-msg';
+    field('message').textContent = '';
+    renderActivityLog(view);
+  } catch (err) {
+    if (request !== view.request) return;
+    field('message').className = 'form-msg error';
+    field('message').textContent = err.message || 'Could not load activity.';
+  }
 }
 
 // ---------- Event status calculation ----------

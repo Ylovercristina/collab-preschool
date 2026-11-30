@@ -1832,6 +1832,12 @@ document.getElementById('progressCancelEdit').addEventListener('click', () => {
 });
 
 // ---------- Messages ----------
+function teacherContactIcon(role) {
+  if (role === 'teacher') return 'fa-chalkboard-user';
+  if (role === 'admin') return 'fa-user-tie';
+  return 'fa-user';
+}
+
 async function loadInbox() {
   const box = document.getElementById('inboxList');
   try {
@@ -1841,7 +1847,7 @@ async function loadInbox() {
       const isGroup = thread.type === 'group';
       const title = isGroup ? thread.name : thread.with.name;
       const preview = thread.lastMessage ? thread.lastMessage.content : 'Start a conversation';
-      const icon = isGroup ? 'fa-users' : (thread.with.role === 'teacher' ? 'fa-chalkboard-user' : 'fa-user');
+      const icon = isGroup ? 'fa-users' : teacherContactIcon(thread.with.role);
       const isActive = activeMessageThread
         && (isGroup
           ? activeMessageThread.type === 'group' && activeMessageThread.groupId === thread.id
@@ -1939,8 +1945,8 @@ async function openDirectThread(userId, name, role) {
   setActiveInboxThread('direct', userId);
   showMessengerView('conversation');
   document.getElementById('threadWithName').textContent = name;
-  document.getElementById('threadSubtitle').textContent = role === 'teacher' ? 'Teacher · Direct message' : 'Parent or guardian';
-  document.getElementById('threadAvatar').innerHTML = `<i class="fa-solid ${role === 'teacher' ? 'fa-chalkboard-user' : 'fa-user'}"></i>`;
+  document.getElementById('threadSubtitle').textContent = role === 'teacher' ? 'Teacher · Direct message' : (role === 'admin' ? 'School administrator · Direct message' : 'Parent or guardian');
+  document.getElementById('threadAvatar').innerHTML = `<i class="fa-solid ${teacherContactIcon(role)}"></i>`;
   document.getElementById('renameTeacherGroupBtn').hidden = true;
   document.getElementById('groupMembersSummary').hidden = true;
   const input = document.getElementById('chatInput');
@@ -1977,12 +1983,12 @@ function renderMessageContacts(contacts) {
   const results = document.getElementById('messageSearchResults');
   results.hidden = false;
   results.innerHTML = contacts.length ? contacts.map((contact, index) => {
-    const description = contact.role === 'teacher'
-      ? `Teacher${contact.assignedClass ? ` · ${contact.assignedClass}` : ''}`
-      : `Parent of ${contact.students.map((student) => student.name).join(', ')}`;
+    let description = `Parent of ${contact.students.map((student) => student.name).join(', ')}`;
+    if (contact.role === 'teacher') description = `Teacher${contact.assignedClass ? ` · ${contact.assignedClass}` : ''}`;
+    if (contact.role === 'admin') description = 'School administrator';
     return `
       <button class="messenger-contact-result" type="button" data-contact-index="${index}">
-        <span class="messenger-avatar"><i class="fa-solid ${contact.role === 'teacher' ? 'fa-chalkboard-user' : 'fa-user'}"></i></span>
+        <span class="messenger-avatar"><i class="fa-solid ${teacherContactIcon(contact.role)}"></i></span>
         <span><strong>${escapeTeacherHtml(contact.name)}</strong><small>${escapeTeacherHtml(description)}</small></span>
       </button>
     `;

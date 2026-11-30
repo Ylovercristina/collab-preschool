@@ -11,7 +11,7 @@ const authRoutes = require('./routes/authRoutes');
 const emailService = require('./services/emailService');
 const { startArchivedAccountPurge } = require('./utils/accountPurge');
 const { startAutomaticBackups } = require('./services/backupService');
-const { limits } = require('./middleware/rateLimit');
+const { limits, clickLimit } = require('./middleware/rateLimit');
 
 const app = express();
 
@@ -27,6 +27,9 @@ app.use((req, res, next) => {
   if (req.body === undefined) req.body = {};
   next();
 });
+// Click limit per module (15 clicks in 10 seconds). Registered before the general limits so
+// click reports don't use up the session's save budget.
+app.post('/api/clicks', clickLimit);
 // Rate limiting: a general limit per session/IP, and a tighter one for saves.
 app.use('/api', limits.api, limits.writes);
 app.use(morgan('dev'));

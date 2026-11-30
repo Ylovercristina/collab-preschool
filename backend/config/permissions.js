@@ -18,15 +18,15 @@ const MODULES = [
   { key: 'classes', label: 'Classes', types: ['admin', 'staff'], approvable: false },
   { key: 'enrollment', label: 'Enrollment', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Approve or reject enrollment applications' },
   { key: 'records', label: 'Records Management', types: ['admin', 'staff'], approvable: false },
-  { key: 'attendance', label: 'Attendance', types: ['teacher', 'parent'], approvable: false },
+  { key: 'attendance', label: 'Attendance', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'progress', label: 'Academic Progress', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Mark progress records as reviewed' },
   { key: 'fees', label: 'Fees & Payments', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'events', label: 'Events & Calendar', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Review and approve teacher events' },
-  { key: 'messages', label: 'Messages', types: ['teacher', 'parent'], approvable: false },
+  { key: 'messages', label: 'Messages', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'alerts', label: 'Emergency Alerts', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'pickup', label: 'Pickup Authorization', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Verify pickups at release' },
   { key: 'reports', label: 'Reports', types: ['admin', 'staff'], approvable: false },
-  { key: 'logs', label: 'Activity Logs', types: ['admin', 'staff'], approvable: false },
+  { key: 'logs', label: "Activity Logs (everyone's activity)", types: ['admin'], approvable: false },
   { key: 'settings', label: 'System Settings', types: ['admin'], approvable: false },
 ];
 
@@ -53,40 +53,40 @@ const POSITIONS = [
     key: 'system_manager', label: 'System Manager', accountType: 'admin',
     description: 'Run day-to-day school operations across all modules; System Settings are view-only.',
     defaults: {
-      dashboard: L, users: FA, students: F, classes: F, enrollment: FA, records: F, progress: FA,
-      fees: F, events: FA, alerts: F, pickup: FA, reports: F, logs: L, settings: L,
+      dashboard: L, users: FA, students: F, classes: F, enrollment: FA, records: F, attendance: L, progress: FA,
+      fees: F, events: FA, messages: F, alerts: F, pickup: FA, reports: F, logs: L, settings: L,
     },
   },
   {
     key: 'principal', label: 'Principal', accountType: 'admin',
     description: 'Oversee school operations and approve enrollments, events and progress reviews.',
     defaults: {
-      dashboard: L, users: A, students: F, classes: F, enrollment: FA, records: F, progress: A,
-      fees: L, events: FA, alerts: F, pickup: L, reports: L, logs: L, settings: N,
+      dashboard: L, users: A, students: F, classes: F, enrollment: FA, records: F, attendance: L, progress: A,
+      fees: L, events: FA, messages: F, alerts: F, pickup: L, reports: L, logs: L, settings: N,
     },
   },
   {
     key: 'registrar', label: 'Registrar', accountType: 'staff',
     description: 'Maintain student records, classes and enrollment.',
     defaults: {
-      dashboard: L, users: N, students: F, classes: F, enrollment: F, records: F, progress: L,
-      fees: N, events: L, alerts: L, pickup: L, reports: L, logs: N, settings: N,
+      dashboard: L, users: N, students: F, classes: F, enrollment: F, records: F, attendance: L, progress: L,
+      fees: N, events: L, messages: F, alerts: L, pickup: L, reports: L, logs: N, settings: N,
     },
   },
   {
     key: 'finance_officer', label: 'Finance Officer', accountType: 'staff',
     description: 'Manage fee statements, payments and receipts.',
     defaults: {
-      dashboard: L, users: N, students: L, classes: N, enrollment: L, records: N, progress: N,
-      fees: F, events: L, alerts: L, pickup: N, reports: L, logs: N, settings: N,
+      dashboard: L, users: N, students: L, classes: N, enrollment: L, records: N, attendance: L, progress: N,
+      fees: F, events: L, messages: F, alerts: L, pickup: N, reports: L, logs: N, settings: N,
     },
   },
   {
     key: 'auditor', label: 'Auditor', accountType: 'staff',
     description: 'Review records, payments, reports and activity logs (read-only).',
     defaults: {
-      dashboard: L, users: N, students: L, classes: L, enrollment: L, records: L, progress: L,
-      fees: L, events: L, alerts: L, pickup: L, reports: L, logs: L, settings: N,
+      dashboard: L, users: N, students: L, classes: L, enrollment: L, records: L, attendance: L, progress: L,
+      fees: L, events: L, messages: F, alerts: L, pickup: L, reports: L, logs: L, settings: N,
     },
   },
   {

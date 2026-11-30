@@ -464,3 +464,89 @@ function showMsg(node, text, type = 'error') {
   node.textContent = text;
   node.className = `form-msg ${type}`;
 }
+
+// ---------- Click rate limit (every module) ----------
+// More than 15 clicks on buttons/links within 10 seconds in the same module (dashboard panel,
+// or the page itself outside the dashboards) shows an error and pauses clicks in that module
+// for 10 seconds. The server keeps its own request limits; this stops rapid repeat clicking.
+const CLICK_LIMIT = 15;
+const CLICK_WINDOW_MS = 10 * 1000;
+const CLICK_COOLDOWN_MS = 10 * 1000;
+const CLICKABLE_SELECTOR = 'button, a[href], [role="button"], [data-panel], [onclick], summary, label, select, '
+  + 'input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"]';
+const clickHistory = new Map(); // module -> { times: number[], blockedUntil: number }
+
+function currentClickModule(target) {
+  const panel = target.closest('.panel') || document.querySelector('.panel.active');
+  const page = window.location.pathname.split('/').pop() || 'index';
+  return panel && panel.id ? `${page}#${panel.id}` : page;
+}
+
+function clickModuleLabel(module) {
+  const panelId = module.split('#')[1];
+  if (!panelId) return 'this page';
+  const nav = document.querySelector(`[data-panel="${panelId.replace(/^panel-/, '')}"]`);
+  const name = nav ? nav.textContent.trim().replace(/\s+/g, ' ') : panelId.replace(/^panel-/, '').replace(/-/g, ' ');
+  return name ? `the ${name} module` : 'this module';
+}
+
+function showClickLimitError(module, seconds) {
+  showErrorPopup(
+    `You clicked too many times in ${clickModuleLabel(module)} (more than ${CLICK_LIMIT} clicks in ${Math.round(CLICK_WINDOW_MS / 1000)} seconds).\n\nPlease wait ${seconds} seconds before trying again.`,
+    { title: 'Too many clicks' },
+  );
+}
+
+// Reports the click to the server (POST /api/clicks). Over the limit the server answers
+// 429 Too Many Requests, which shows as a failed request in the browser's Network tab.
+function reportClick(module) {
+  const headers = { 'Content-Type': 'application/json' };
+  const token = Auth.getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  fetch(`${API_BASE}/clicks`, { method: 'POST', headers, body: JSON.stringify({ module }), keepalive: true })
+    .then(async (res) => {
+      if (res.status !== 429) return;
+      const data = await res.json().catch(() => ({}));
+      const seconds = Number(data.retryAfterSeconds) || Math.round(CLICK_COOLDOWN_MS / 1000);
+      const entry = clickHistory.get(module) || { times: [], blockedUntil: 0 };
+      clickHistory.set(module, entry);
+      // The server caught it first (e.g. clicks from another tab): block here too.
+      if (Date.now() >= entry.blockedUntil) {
+        entry.times = [];
+        entry.blockedUntil = Date.now() + seconds * 1000;
+        showClickLimitError(module, seconds);
+      }
+    })
+    .catch(() => { /* server unreachable: the local limit still applies */ });
+}
+
+document.addEventListener('click', (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target || !event.isTrusted) return;
+  // Never block the error pop-up itself, or the person could not dismiss it.
+  if (target.closest('#errorPopupDialog')) return;
+  if (!target.closest(CLICKABLE_SELECTOR)) return;
+
+  const now = Date.now();
+  const module = currentClickModule(target);
+  const entry = clickHistory.get(module) || { times: [], blockedUntil: 0 };
+  clickHistory.set(module, entry);
+  reportClick(module);
+
+  if (now < entry.blockedUntil) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    showClickLimitError(module, Math.ceil((entry.blockedUntil - now) / 1000));
+    return;
+  }
+
+  entry.times = entry.times.filter((time) => now - time < CLICK_WINDOW_MS);
+  entry.times.push(now);
+  if (entry.times.length > CLICK_LIMIT) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    entry.times = [];
+    entry.blockedUntil = now + CLICK_COOLDOWN_MS;
+    showClickLimitError(module, Math.round(CLICK_COOLDOWN_MS / 1000));
+  }
+}, true);

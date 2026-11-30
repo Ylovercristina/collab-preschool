@@ -4,6 +4,7 @@ let myChildren = [];
 let activeChildId = null;
 let activeTeacherId = null;
 let activeParentGroupId = null;
+let activeParentAdmin = null; // { id, name } when a chat with a school administrator is open
 let parentCalendar = null;
 let notificationFilter = 'all';
 let notificationSearchQuery = '';
@@ -576,16 +577,23 @@ document.getElementById('renameParentGroupBtn').addEventListener('click', () => 
 // Hooks for the shared new-message popup (dashboard-common.js).
 function messagePopupIsThreadOpen(thread) {
   if (thread.type === 'group') return activeParentGroupId === String(thread.id);
-  return !activeParentGroupId && String(activeTeacherId) === String(thread.with.id);
+  if (thread.with.role === 'admin') return Boolean(activeParentAdmin) && activeParentAdmin.id === String(thread.with.id);
+  return !activeParentGroupId && !activeParentAdmin && String(activeTeacherId) === String(thread.with.id);
 }
 
 // Select the chat before the Messages panel loads, so it opens the right conversation.
 function messagePopupSelectThread(thread) {
   if (thread.type === 'group') {
     activeParentGroupId = String(thread.id);
+    activeParentAdmin = null;
     return;
   }
   activeParentGroupId = null;
+  if (thread.with.role === 'admin') {
+    activeParentAdmin = { id: String(thread.with.id), name: thread.with.name };
+    return;
+  }
+  activeParentAdmin = null;
   const child = myChildren.find((c) => c.teacher && String(c.teacher._id || c.teacher) === String(thread.with.id));
   if (child) {
     activeChildId = child._id;
@@ -597,10 +605,22 @@ async function loadParentMessages() {
   const groupInbox = document.getElementById('parentGroupInbox');
   const teacherChatButton = document.getElementById('parentTeacherChatBtn');
   let groups = [];
+  let adminThreads = [];
   try {
     const { threads } = await api.get('/messages/inbox');
     groups = threads.filter((thread) => thread.type === 'group');
-    groupInbox.innerHTML = groups.length ? groups.map((group) => `
+    adminThreads = threads.filter((thread) => thread.type === 'direct' && thread.with.role === 'admin');
+    const adminRows = adminThreads.map((thread) => `
+      <button class="messenger-conversation${activeParentAdmin && activeParentAdmin.id === thread.with.id ? ' active' : ''}" type="button" data-parent-admin="${escapeParentMessage(thread.with.id)}">
+        <span class="messenger-avatar"><i class="fa-solid fa-user-tie"></i></span>
+        <span class="messenger-conversation-copy">
+          <strong>${escapeParentMessage(thread.with.name)}</strong>
+          <span>${escapeParentMessage(thread.lastMessage ? thread.lastMessage.content : 'School administrator')}</span>
+        </span>
+        ${thread.unread ? `<span class="messenger-unread" aria-label="${thread.unread} unread messages">${thread.unread}</span>` : ''}
+      </button>
+    `).join('');
+    groupInbox.innerHTML = adminRows + (groups.length ? groups.map((group) => `
       <button class="messenger-conversation${group.id === activeParentGroupId ? ' active' : ''}" type="button" data-parent-group="${escapeParentMessage(group.id)}">
         <span class="messenger-avatar"><i class="fa-solid fa-users"></i></span>
         <span class="messenger-conversation-copy">
@@ -609,28 +629,59 @@ async function loadParentMessages() {
         </span>
         ${group.unread ? `<span class="messenger-unread" aria-label="${group.unread} unread messages">${group.unread}</span>` : ''}
       </button>
-    `).join('') : '<div class="messenger-list-empty">No family group chats yet.</div>';
+    `).join('') : '<div class="messenger-list-empty">No family group chats yet.</div>');
     groupInbox.querySelectorAll('[data-parent-group]').forEach((button) => button.addEventListener('click', async () => {
       try {
         activeParentGroupId = button.dataset.parentGroup;
+        activeParentAdmin = null;
         await loadParentMessages();
       } catch (err) {
         showParentMessageFeedback(err.message);
       }
     }));
-    teacherChatButton.classList.toggle('active', !activeParentGroupId);
+    groupInbox.querySelectorAll('[data-parent-admin]').forEach((button) => button.addEventListener('click', async () => {
+      const thread = adminThreads.find((item) => item.with.id === button.dataset.parentAdmin);
+      if (!thread) return;
+      try {
+        activeParentGroupId = null;
+        activeParentAdmin = { id: thread.with.id, name: thread.with.name };
+        await loadParentMessages();
+      } catch (err) {
+        showParentMessageFeedback(err.message);
+      }
+    }));
+    teacherChatButton.classList.toggle('active', !activeParentGroupId && !activeParentAdmin);
   } catch (err) {
     groupInbox.innerHTML = `<div class="messenger-list-empty">${escapeParentMessage(err.message || 'Could not load family groups.')}</div>`;
   }
 
+  if (activeParentAdmin) return openParentAdminThread(activeParentAdmin);
   if (activeParentGroupId && groups.some((group) => group.id === activeParentGroupId)) {
     return openParentGroup(activeParentGroupId);
   }
   return openTeacherThread();
 }
 
+async function openParentAdminThread(admin) {
+  activeParentGroupId = null;
+  activeParentAdmin = { id: String(admin.id), name: admin.name };
+  document.getElementById('parentTeacherChatBtn').classList.remove('active');
+  document.querySelectorAll('#parentGroupInbox .messenger-conversation').forEach((button) => {
+    button.classList.toggle('active', button.dataset.parentAdmin === activeParentAdmin.id);
+  });
+  document.getElementById('threadWithName').textContent = admin.name;
+  document.getElementById('threadSubtitle').textContent = 'School administrator · Direct conversation';
+  document.getElementById('renameParentGroupBtn').hidden = true;
+  document.getElementById('parentGroupMembersSummary').hidden = true;
+  document.getElementById('chatInput').disabled = false;
+  document.getElementById('sendChatBtn').disabled = false;
+  const { messages } = await api.get(`/messages/thread/${encodeURIComponent(activeParentAdmin.id)}`);
+  renderParentChatMessages(messages);
+}
+
 async function openTeacherThread() {
   activeParentGroupId = null;
+  activeParentAdmin = null;
   document.getElementById('parentTeacherChatBtn').classList.add('active');
   document.querySelectorAll('#parentGroupInbox .messenger-conversation').forEach((button) => button.classList.remove('active'));
   if (!activeTeacherId) {
@@ -661,6 +712,7 @@ document.getElementById('parentTeacherChatBtn').addEventListener('click', async 
 
 async function openParentGroup(groupId) {
   activeParentGroupId = String(groupId);
+  activeParentAdmin = null;
   document.getElementById('parentTeacherChatBtn').classList.remove('active');
   document.querySelectorAll('#parentGroupInbox .messenger-conversation').forEach((button) => {
     button.classList.toggle('active', button.dataset.parentGroup === activeParentGroupId);
@@ -681,23 +733,25 @@ async function openParentGroup(groupId) {
 
 document.getElementById('sendChatBtn').addEventListener('click', async () => {
   const input = document.getElementById('chatInput');
-  if ((!activeTeacherId && !activeParentGroupId) || !input.value.trim()) return;
+  if ((!activeTeacherId && !activeParentGroupId && !activeParentAdmin) || !input.value.trim()) return;
   const button = document.getElementById('sendChatBtn');
   button.disabled = true;
   showParentMessageFeedback('');
   try {
-    if (activeParentGroupId) {
+    if (activeParentAdmin) {
+      await api.post('/messages', { receiver: activeParentAdmin.id, content: input.value.trim() });
+    } else if (activeParentGroupId) {
       await api.post(`/messages/groups/${encodeURIComponent(activeParentGroupId)}/messages`, { content: input.value.trim() });
     } else {
       await api.post('/messages', { receiver: activeTeacherId, student: activeChildId, content: input.value.trim() });
     }
     input.value = '';
-    if (activeParentGroupId) await loadParentMessages();
+    if (activeParentGroupId || activeParentAdmin) await loadParentMessages();
     else await openTeacherThread();
   } catch (err) {
     showParentMessageFeedback(err.message);
   } finally {
-    button.disabled = activeParentGroupId ? false : (!activeTeacherId || !activeChildId);
+    button.disabled = (activeParentGroupId || activeParentAdmin) ? false : (!activeTeacherId || !activeChildId);
   }
 });
 

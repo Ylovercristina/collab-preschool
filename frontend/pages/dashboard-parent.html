@@ -41,6 +41,7 @@
         <div class="settings-submenu" aria-label="Settings sections">
           <button class="settings-subnav active" type="button" data-settings-section="profile"><i class="fa-solid fa-user"></i> Profile</button>
           <button class="settings-subnav" type="button" data-settings-section="calendar" hidden><i class="fa-regular fa-calendar"></i> Google Calendar</button>
+          <button class="settings-subnav" type="button" data-settings-section="activity"><i class="fa-solid fa-clock-rotate-left"></i> My activity</button>
         </div>
       </div>
     </div>
@@ -234,6 +235,13 @@
           <div class="profile-form-footer"><button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk"></i> Save Changes</button></div>
         </form>
       </div>
+      </div>
+      <div class="settings-section" id="settings-section-activity">
+        <div style="margin-bottom:16px;">
+          <h1 style="margin:0;">My activity</h1>
+          <p style="margin:4px 0 0; font-size:13.5px; color:var(--ink-muted);">Everything your account has done in the system: sign-ins, updates and requests.</p>
+        </div>
+        <div id="myActivityLog"></div>
       </div>
       <div class="settings-section" id="settings-section-calendar">
         <div class="toolbar">

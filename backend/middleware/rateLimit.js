@@ -95,4 +95,52 @@ const limits = {
   emailBlast: rateLimit({ name: 'email-blast', windowMs: 15 * MINUTE, max: 10, message: 'Too many reminder emails sent.' }),
 };
 
-module.exports = { rateLimit, limits, clientIp };
+// ---------------------------------------------------------------------------------------------
+// Click limit per module. The pages report each button/link click (POST /api/clicks with the
+// module name). More than CLICK_LIMIT clicks within CLICK_WINDOW_MS in one module is refused
+// with 429, and that module stays blocked for CLICK_COOLDOWN_MS.
+// ---------------------------------------------------------------------------------------------
+const CLICK_LIMIT = 15;
+const CLICK_WINDOW_MS = 10 * 1000;
+const CLICK_COOLDOWN_MS = 10 * 1000;
+const clickHits = new Map(); // key -> { times: number[], blockedUntil }
+
+function clickLimit(req, res) {
+  const module = String((req.body && req.body.module) || 'unknown').slice(0, 120);
+  const id = `${sessionOrIp(req)}|${module}`;
+  const now = Date.now();
+  const entry = clickHits.get(id) || { times: [], blockedUntil: 0 };
+  clickHits.set(id, entry);
+
+  if (now >= entry.blockedUntil) {
+    entry.times = entry.times.filter((time) => now - time < CLICK_WINDOW_MS);
+    entry.times.push(now);
+    if (entry.times.length > CLICK_LIMIT) {
+      entry.times = [];
+      entry.blockedUntil = now + CLICK_COOLDOWN_MS;
+      console.warn(`[rate-limit] click limit reached in ${module}`);
+    }
+  }
+  res.set('RateLimit-Limit', String(CLICK_LIMIT));
+  res.set('RateLimit-Remaining', String(Math.max(0, CLICK_LIMIT - entry.times.length)));
+  if (now < entry.blockedUntil) {
+    const wait = entry.blockedUntil - now;
+    res.set('Retry-After', String(Math.ceil(wait / 1000)));
+    return res.status(429).json({
+      code: 'CLICK_RATE_LIMITED',
+      module,
+      retryAfterSeconds: Math.ceil(wait / 1000),
+      message: `Too many clicks (more than ${CLICK_LIMIT} in ${CLICK_WINDOW_MS / 1000} seconds). Please wait ${formatWait(wait)} and try again.`,
+    });
+  }
+  return res.status(204).end();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  clickHits.forEach((entry, id) => {
+    if (entry.blockedUntil <= now && entry.times.every((time) => now - time >= CLICK_WINDOW_MS)) clickHits.delete(id);
+  });
+}, 60 * 1000).unref();
+
+module.exports = { rateLimit, limits, clientIp, clickLimit };

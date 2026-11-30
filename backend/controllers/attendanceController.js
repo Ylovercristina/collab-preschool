@@ -211,3 +211,194 @@ exports.getClassAttendanceReport = async (req, res) => {
 
   res.json({ attendance });
 };
+
+// ---------- Office (admin & staff) read-only views ----------
+// Office accounts view attendance one class at a time and read weekly, monthly and yearly
+// reports. Only teachers mark attendance.
+
+const REPORT_PERIODS = ['week', 'month', 'year'];
+
+function attendedCount(counts) {
+  return (counts.present || 0) + (counts.late || 0) + (counts.tardy || 0);
+}
+
+function emptyCounts() {
+  return { present: 0, absent: 0, late: 0, tardy: 0, excused: 0 };
+}
+
+function markedCount(counts) {
+  return ATTENDANCE_STATUSES.reduce((sum, status) => sum + (counts[status] || 0), 0);
+}
+
+// Attendance rate over the days that count: attended / (marked - excused). null when nothing counts yet.
+function attendanceRate(counts) {
+  const counted = markedCount(counts) - (counts.excused || 0);
+  return counted > 0 ? Math.round((attendedCount(counts) / counted) * 1000) / 10 : null;
+}
+
+function isoDate(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+// The report window that contains `date`: week = Monday to Sunday, month, or calendar year.
+// `end` is exclusive.
+function reportRange(period, date) {
+  const start = new Date(date);
+  if (period === 'week') {
+    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 7);
+    return { start, end };
+  }
+  if (period === 'month') {
+    start.setUTCDate(1);
+    return { start, end: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)) };
+  }
+  start.setUTCMonth(0, 1);
+  return { start, end: new Date(Date.UTC(start.getUTCFullYear() + 1, 0, 1)) };
+}
+
+async function officeClassNames() {
+  const names = await Student.distinct('className', { status: 'active' });
+  return [...new Set(names.map((name) => String(name || '').trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right));
+}
+
+// Active students of one class (matched case-insensitively). Returns null when no class is given.
+async function classStudents(className) {
+  if (typeof className !== 'string' || !className.trim()) return null;
+  const escaped = className.trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return Student.find({ status: 'active', className: new RegExp(`^${escaped}$`, 'i') })
+    .select('name className teacher')
+    .populate('teacher', 'name')
+    .sort({ name: 1 });
+}
+
+function classTeachers(students) {
+  return [...new Set(students.map((student) => (student.teacher ? student.teacher.name : '')).filter(Boolean))];
+}
+
+function studentSummary(student) {
+  return { id: student._id, name: student.name, className: student.className || '' };
+}
+
+// GET /api/attendance/office/classes
+exports.getOfficeClasses = async (req, res) => {
+  try {
+    res.json({ classes: await officeClassNames() });
+  } catch (err) {
+    console.error('[attendance] Office class list failed:', err.message);
+    res.status(500).json({ message: 'Could not load classes.' });
+  }
+};
+
+// GET /api/attendance/office/day?className=...&date=YYYY-MM-DD
+exports.getOfficeDay = async (req, res) => {
+  try {
+    const date = parseAttendanceDate(req.query.date);
+    if (!date) return res.status(400).json({ message: 'Choose a valid attendance date.' });
+    const students = await classStudents(req.query.className);
+    if (!students) return res.status(400).json({ message: 'Choose a class.' });
+    const nextDay = new Date(date);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+
+    const records = students.length
+      ? await Attendance.find({ student: { $in: students.map((s) => s._id) }, date: { $gte: date, $lt: nextDay } })
+        .populate('markedBy', 'name')
+      : [];
+    const byStudent = new Map(records.map((record) => [record.student.toString(), record]));
+
+    const counts = { ...emptyCounts(), unmarked: 0 };
+    const roster = students.map((student) => {
+      const record = byStudent.get(student._id.toString());
+      counts[record ? record.status : 'unmarked'] += 1;
+      return {
+        student: studentSummary(student),
+        attendance: record ? {
+          status: record.status,
+          remarks: record.remarks || '',
+          markedBy: record.markedBy ? record.markedBy.name : '',
+          updatedAt: record.updatedAt,
+        } : null,
+      };
+    });
+
+    res.json({ date: req.query.date, className: req.query.className.trim(), teachers: classTeachers(students), counts, roster });
+  } catch (err) {
+    console.error('[attendance] Office day view failed:', err.message);
+    res.status(500).json({ message: 'Could not load attendance.' });
+  }
+};
+
+// GET /api/attendance/office/report?className=...&period=week|month|year&date=YYYY-MM-DD
+// Reports the week (Monday to Sunday), month or calendar year that contains `date`.
+exports.getOfficeReport = async (req, res) => {
+  try {
+    const { period } = req.query;
+    if (!REPORT_PERIODS.includes(period)) return res.status(400).json({ message: 'Choose a weekly, monthly or yearly report.' });
+    const date = parseAttendanceDate(req.query.date);
+    if (!date) return res.status(400).json({ message: 'Choose a valid report date.' });
+    const students = await classStudents(req.query.className);
+    if (!students) return res.status(400).json({ message: 'Choose a class.' });
+    const { start, end } = reportRange(period, date);
+
+    const records = students.length
+      ? await Attendance.find({ student: { $in: students.map((s) => s._id) }, date: { $gte: start, $lt: end } })
+        .select('student date status')
+      : [];
+
+    const totals = emptyCounts();
+    const byStudent = new Map(students.map((student) => [student._id.toString(), { counts: emptyCounts(), days: {} }]));
+    const byMonth = new Map();
+    records.forEach((record) => {
+      const entry = byStudent.get(record.student.toString());
+      if (!entry) return;
+      const day = isoDate(record.date);
+      entry.counts[record.status] += 1;
+      totals[record.status] += 1;
+      if (period === 'week') entry.days[day] = record.status;
+      if (period === 'year') {
+        const month = day.slice(0, 7);
+        if (!byMonth.has(month)) byMonth.set(month, emptyCounts());
+        byMonth.get(month)[record.status] += 1;
+      }
+    });
+
+    const rows = students.map((student) => {
+      const { counts, days } = byStudent.get(student._id.toString());
+      const row = { student: studentSummary(student), counts, marked: markedCount(counts), rate: attendanceRate(counts) };
+      if (period === 'week') row.days = days;
+      return row;
+    });
+
+    const lastDay = new Date(end);
+    lastDay.setUTCDate(lastDay.getUTCDate() - 1);
+    const report = {
+      period,
+      className: req.query.className.trim(),
+      teachers: classTeachers(students),
+      from: isoDate(start),
+      to: isoDate(lastDay),
+      totals: { ...totals, marked: markedCount(totals), rate: attendanceRate(totals) },
+      rows,
+    };
+    if (period === 'week') {
+      report.days = Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(start);
+        day.setUTCDate(day.getUTCDate() + index);
+        return isoDate(day);
+      });
+    }
+    if (period === 'year') {
+      report.months = Array.from({ length: 12 }, (_, index) => {
+        const month = `${start.getUTCFullYear()}-${String(index + 1).padStart(2, '0')}`;
+        const counts = byMonth.get(month) || emptyCounts();
+        return { month, counts, marked: markedCount(counts), rate: attendanceRate(counts) };
+      });
+    }
+    res.json(report);
+  } catch (err) {
+    console.error('[attendance] Office report failed:', err.message);
+    res.status(500).json({ message: 'Could not load the attendance report.' });
+  }
+};

@@ -501,11 +501,13 @@ function onPanelShown(panel) {
   if (panel === 'enrollment') return loadAdminEnrollment();
   if (panel === 'classes') return window.loadClasses();
   if (panel === 'academic-progress') return window.loadAcademicProgress();
+  if (panel === 'attendance') return window.loadOfficeAttendance();
   if (panel === 'records') return window.loadManagedRecords();
   if (panel === 'fees') return loadFees();
   if (panel === 'events') return loadEvents();
+  if (panel === 'messages') return window.loadAdminMessages();
   if (panel === 'alerts') return loadAdminAlerts();
-  if (panel === 'logs') return loadLogs();
+  if (panel === 'logs') return loadActivityLog('activityLogRoot', { refresh: true });
 }
 
 initIntegrationPinDialog();
@@ -574,8 +576,14 @@ async function loadOverview() {
 let cachedUsers = [];
 let activeAccountRole = 'staff';
 // Each Accounts tab lists these account types. Staff covers office staff and teaching staff.
-const ACCOUNT_TAB_ROLES = { staff: ['staff', 'teacher'], parent: ['parent'], admin: ['admin'] };
-const inAccountTab = (u, tab) => (ACCOUNT_TAB_ROLES[tab] || [tab]).includes(u.role);
+// Accounts waiting for approval appear only in the Pending Approval tab, whatever their type.
+const ACCOUNT_TAB_ROLES = {
+  staff: ['staff', 'teacher'], parent: ['parent'], admin: ['admin'],
+  pending: ['admin', 'staff', 'teacher', 'parent'],
+};
+const inAccountTab = (u, tab) => (tab === 'pending'
+  ? u.status === 'pending'
+  : u.status !== 'pending' && (ACCOUNT_TAB_ROLES[tab] || [tab]).includes(u.role));
 let usersInitialized = false;
 
 function getInitials(name = '') {
@@ -636,9 +644,10 @@ function fillUserRoleFilter() {
   const key = types.join(',');
   if (select.dataset.tab === key) return;
   const previous = select.value;
-  const typeOptions = types.length > 1
-    ? [['type:staff', 'Office staff (Staff Panel)'], ['type:teacher', 'Teaching staff (Teacher dashboard)']]
-    : [];
+  const typeLabels = {
+    admin: 'Admin', staff: 'Office staff (Staff Panel)', teacher: 'Teaching staff (Teacher dashboard)', parent: 'Parent',
+  };
+  const typeOptions = types.length > 1 ? types.map((type) => [`type:${type}`, typeLabels[type]]) : [];
   const positionOptions = RBAC_POSITIONS
     .filter((position) => types.includes(position.accountType))
     .map((position) => [`position:${position.key}`, position.label]);
@@ -654,6 +663,12 @@ function updateTabCounts() {
   const teacherCount = cachedUsers.filter((u) => inAccountTab(u, 'staff')).length;
   const parentCount = cachedUsers.filter((u) => inAccountTab(u, 'parent')).length;
   const adminCount = cachedUsers.filter((u) => inAccountTab(u, 'admin')).length;
+  const pendingCount = cachedUsers.filter((u) => inAccountTab(u, 'pending')).length;
+  const elPending = document.getElementById('tabCountPending');
+  if (elPending) {
+    elPending.textContent = pendingCount;
+    elPending.classList.toggle('has-pending', pendingCount > 0);
+  }
 
   const elT = document.getElementById('tabCountTeacher');
   const elP = document.getElementById('tabCountParent');
@@ -679,8 +694,17 @@ function renderFilteredUsers() {
     staff: 'Staff',
     parent: 'Parent',
     admin: 'Administrator',
+    pending: 'Pending',
   };
   const currentRoleLabel = roleLabels[activeAccountRole] || 'User';
+
+  // Every account in the Pending Approval tab is pending, so its status filter would do nothing.
+  const statusSelect = document.getElementById('userStatusFilter');
+  if (statusSelect) {
+    statusSelect.hidden = activeAccountRole === 'pending';
+    if (statusSelect.hidden) statusSelect.value = '';
+    Array.from(statusSelect.options).forEach((item) => { item.hidden = item.value === 'pending'; });
+  }
 
   // Archived accounts live in Settings → Archived accounts until restored or deleted.
   const roleUsers = cachedUsers.filter((u) => inAccountTab(u, activeAccountRole) && u.status !== 'archived');
@@ -2299,17 +2323,16 @@ async function showAdminEmailSummary(response) {
 
 
 // ---------- Activity Logs ----------
-async function loadLogs() {
-  const { logs } = await api.get('/logs');
-  const tbody = document.getElementById('logsTbody');
-  tbody.innerHTML = logs.length ? logs.map((l) => `
-    <tr>
-      <td style="white-space:nowrap; font-size:13px;"><i class="fa-regular fa-clock" style="color:var(--primary); margin-right:6px;"></i>${new Date(l.createdAt).toLocaleString()}</td>
-      <td><strong>${l.user ? escapeDashboardHtml(l.user.name) : 'System'}</strong> ${l.user ? `<span class="badge" style="background:#F1F5F9; color:var(--ink);">${escapeDashboardHtml(l.user.role)}</span>` : ''}</td>
-      <td><code>${escapeDashboardHtml(l.action)}</code></td>
-      <td>${l.details ? escapeDashboardHtml(l.details) : '—'}</td>
-    </tr>
-  `).join('') : `<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-clock-rotate-left"></i><p>No activity recorded yet.</p></div></td></tr>`;
+// The list itself is the shared activity view (dashboard-common.js); this keeps the heading in step
+// with whether the account is looking at everyone's activity or only its own.
+function onActivityLogScope(scope, canSeeEveryone) {
+  const title = document.getElementById('activityLogTitle');
+  const intro = document.getElementById('activityLogIntro');
+  if (!title || !intro) return;
+  title.textContent = canSeeEveryone ? 'Activity Logs' : 'My Activity';
+  intro.textContent = scope === 'all'
+    ? 'Everything every account has done in the system: sign-ins, record changes, approvals and more.'
+    : 'Everything your account has done in the system: sign-ins, record changes, approvals and more.';
 }
 
 loadOverview();

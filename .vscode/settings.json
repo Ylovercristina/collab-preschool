@@ -9,5 +9,6 @@
         "backend/**",
         "**/node_modules/**",
         "*.csv"
-    ]
+    ],
+    "liveServer.settings.port": 5501
 }
