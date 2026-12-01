@@ -21,22 +21,15 @@ async function canMessageStudent(sender, receiver, studentId) {
   return Boolean(await Student.exists(relationship));
 }
 
-const MESSAGING_ROLES = ['admin', 'staff', 'teacher', 'parent'];
-const ADMIN_CONTACT_ROLES = ['parent', 'teacher', 'staff'];
-
-// Admins can message parents, teachers and staff, and those accounts can message admins back.
-function isAdminPair(left, right) {
-  return (left.role === 'admin' && ADMIN_CONTACT_ROLES.includes(right.role))
-    || (right.role === 'admin' && ADMIN_CONTACT_ROLES.includes(left.role));
-}
+// Messaging is only for teachers and parents; admin and staff accounts have no messages.
+const MESSAGING_ROLES = ['teacher', 'parent'];
 
 async function hasConversationAccess(user, otherUserId) {
   if (!MESSAGING_ROLES.includes(user.role) || user.status !== 'approved'
       || !mongoose.isObjectIdOrHexString(otherUserId)) return false;
   const other = await User.findById(otherUserId).select('role status');
   if (!other || other._id.equals(user._id)) return false;
-  if (isAdminPair(user, other)) return other.status === 'approved';
-  if (!['teacher', 'parent'].includes(user.role) || !['teacher', 'parent'].includes(other.role)) return false;
+  if (!MESSAGING_ROLES.includes(other.role)) return false;
 
   if (user.role === 'teacher' && other.role === 'teacher') return other.status === 'approved';
   if (user.role === other.role) return false;
@@ -51,50 +44,16 @@ function messageError(res) {
   return res.status(400).json({ message: 'Messages must contain 1 to 2,000 characters.' });
 }
 
-function adminContact(admin) {
-  return { id: admin._id.toString(), name: admin.name, role: 'admin', students: [] };
-}
-
-// Admin search: approved parents, teachers and staff across the school.
-async function adminContacts(search) {
-  const people = await User.find({
-    role: { $in: ADMIN_CONTACT_ROLES },
-    status: 'approved',
-    $or: [{ name: search }, { email: search }],
-  }).select('name role assignedClass position').sort({ name: 1 }).limit(50);
-
-  const parentIds = people.filter((person) => person.role === 'parent').map((person) => person._id);
-  const students = parentIds.length
-    ? await Student.find({ parent: { $in: parentIds }, status: 'active' }).select('name className parent')
-    : [];
-  return people.map((person) => ({
-    id: person._id.toString(),
-    name: person.name,
-    role: person.role,
-    assignedClass: person.assignedClass || '',
-    position: person.position || '',
-    students: students
-      .filter((student) => student.parent && student.parent.equals(person._id))
-      .map((student) => ({ id: student._id.toString(), name: student.name, className: student.className })),
-  }));
-}
-
 // GET /api/messages/contacts?q=...
 exports.getContacts = async (req, res) => {
-  if (!['admin', 'staff', 'teacher'].includes(req.user.role) || req.user.status !== 'approved') {
-    return res.status(403).json({ message: 'Only school accounts can search for messaging contacts.' });
+  if (req.user.role !== 'teacher' || req.user.status !== 'approved') {
+    return res.status(403).json({ message: 'Only teachers can search for messaging contacts.' });
   }
 
   const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
   if (!query) return res.json({ contacts: [] });
 
   const search = new RegExp(escapeRegex(query), 'i');
-  if (req.user.role === 'admin') return res.json({ contacts: await adminContacts(search) });
-
-  const admins = await User.find({ role: 'admin', status: 'approved', name: search })
-    .select('name').sort({ name: 1 }).limit(20);
-  if (req.user.role === 'staff') return res.json({ contacts: admins.map(adminContact) });
-
   const [students, teachers] = await Promise.all([
     Student.find({ teacher: req.user._id, status: 'active' })
       .select('name className parent')
@@ -136,7 +95,6 @@ exports.getContacts = async (req, res) => {
       assignedClass: teacher.assignedClass,
       students: [],
     })),
-    ...admins.map(adminContact),
   ].sort((left, right) => left.name.localeCompare(right.name));
 
   res.json({ contacts });
@@ -156,20 +114,6 @@ exports.sendMessage = async (req, res) => {
     }
 
     const receiver = await User.findById(receiverId).select('role status');
-    if (receiver && !receiver._id.equals(req.user._id) && isAdminPair(req.user, receiver)) {
-      if (receiver.status !== 'approved') {
-        return res.status(403).json({ message: 'This recipient is not available for messaging.' });
-      }
-      const message = await Message.create({ sender: req.user._id, receiver: receiver._id, content });
-      return res.status(201).json({ message });
-    }
-    if (!['teacher', 'parent'].includes(req.user.role)) {
-      return res.status(403).json({
-        message: req.user.role === 'admin'
-          ? 'Admins can message parents, teachers and staff.'
-          : 'Staff can message school administrators.',
-      });
-    }
     if (!receiver || !['teacher', 'parent'].includes(receiver.role)
         || receiver.status === 'archived'
         || (receiver.role === 'teacher' && receiver.status !== 'approved')) {
@@ -205,7 +149,7 @@ exports.sendMessage = async (req, res) => {
 // GET /api/messages/thread/:userId
 exports.getThread = async (req, res) => {
   if (!(await hasConversationAccess(req.user, req.params.userId))) {
-    return res.status(403).json({ message: 'You can only view conversations with approved colleagues, school administrators or connected families.' });
+    return res.status(403).json({ message: 'You can only view conversations with approved colleagues or connected families.' });
   }
 
   const messages = await Message.find({
@@ -231,26 +175,14 @@ exports.getInbox = async (req, res) => {
   }
 
   const allowedUserIds = new Set();
-  if (req.user.role === 'admin') {
-    // Admins see every direct chat they have with parents, teachers and staff.
-    const contacts = await User.find({ role: { $in: ADMIN_CONTACT_ROLES } }).select('_id');
-    contacts.forEach((contact) => allowedUserIds.add(contact._id.toString()));
-  } else {
-    // Everyone else can see their chats with school administrators.
-    const admins = await User.find({ role: 'admin' }).select('_id');
-    admins.forEach((admin) => allowedUserIds.add(admin._id.toString()));
-  }
-
-  if (['teacher', 'parent'].includes(req.user.role)) {
-    const studentFilter = req.user.role === 'teacher'
-      ? { teacher: req.user._id, status: 'active' }
-      : { parent: req.user._id, status: 'active' };
-    const students = await Student.find(studentFilter).select('parent teacher');
-    students.forEach((student) => {
-      const other = req.user.role === 'teacher' ? student.parent : student.teacher;
-      if (other) allowedUserIds.add(other.toString());
-    });
-  }
+  const studentFilter = req.user.role === 'teacher'
+    ? { teacher: req.user._id, status: 'active' }
+    : { parent: req.user._id, status: 'active' };
+  const students = await Student.find(studentFilter).select('parent teacher');
+  students.forEach((student) => {
+    const other = req.user.role === 'teacher' ? student.parent : student.teacher;
+    if (other) allowedUserIds.add(other.toString());
+  });
 
   if (req.user.role === 'teacher') {
     const colleagues = await User.find({

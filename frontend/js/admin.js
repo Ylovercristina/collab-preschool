@@ -505,7 +505,6 @@ function onPanelShown(panel) {
   if (panel === 'records') return window.loadManagedRecords();
   if (panel === 'fees') return loadFees();
   if (panel === 'events') return loadEvents();
-  if (panel === 'messages') return window.loadAdminMessages();
   if (panel === 'alerts') return loadAdminAlerts();
   if (panel === 'logs') return loadActivityLog('activityLogRoot', { refresh: true });
 }

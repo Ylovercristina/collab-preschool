@@ -22,7 +22,7 @@ const MODULES = [
   { key: 'progress', label: 'Academic Progress', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Mark progress records as reviewed' },
   { key: 'fees', label: 'Fees & Payments', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'events', label: 'Events & Calendar', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Review and approve teacher events' },
-  { key: 'messages', label: 'Messages', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
+  { key: 'messages', label: 'Messages', types: ['teacher', 'parent'], approvable: false },
   { key: 'alerts', label: 'Emergency Alerts', types: ['admin', 'staff', 'teacher', 'parent'], approvable: false },
   { key: 'pickup', label: 'Pickup Authorization', types: ['admin', 'staff', 'teacher', 'parent'], approvable: true, approveHint: 'Verify pickups at release' },
   { key: 'reports', label: 'Reports', types: ['admin', 'staff'], approvable: false },
