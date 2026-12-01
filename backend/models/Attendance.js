@@ -10,6 +10,7 @@ const attendanceSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+attendanceSchema.plugin(require('./plugins/recordVersion'));
 
 attendanceSchema.index({ student: 1, date: 1 }, { unique: true });
 

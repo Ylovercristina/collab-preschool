@@ -22,14 +22,60 @@ function attendanceInputError({ student, status, remarks }) {
   return '';
 }
 
-// Upserts one student's attendance for a date (one record per student per day)
-// and keeps the parent's absence notification in step. Returns { record, notificationError }.
-async function saveAttendanceRecord(assignedStudent, date, status, remarks, userId) {
-  const record = await Attendance.findOneAndUpdate(
-    { student: assignedStudent._id, date },
-    { student: assignedStudent._id, date, status, remarks, markedBy: userId },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
-  );
+// The version the page loaded for this row: a whole number (the record's __v), null when the page
+// saw no record yet, or undefined when an older page sent none.
+function attendanceVersionError(version) {
+  if (version === undefined || version === null) return '';
+  return Number.isInteger(version) && version >= 0 ? '' : 'The attendance version sent is not valid. Reload and try again.';
+}
+
+// The saved record, for showing the teacher what changed (who marked it, status, remarks).
+async function currentAttendance(studentId, date) {
+  const current = await Attendance.findOne({ student: studentId, date }).populate('markedBy', 'name');
+  if (!current) return null;
+  return {
+    _id: current._id,
+    status: current.status,
+    remarks: current.remarks || '',
+    markedBy: current.markedBy ? current.markedBy.name : '',
+    updatedAt: current.updatedAt,
+    __v: current.__v || 0,
+  };
+}
+
+// Writes one student's attendance for a date (one record per student per day) with optimistic
+// locking, and keeps the parent's absence notification in step.
+//   expectedVersion number    -> update only if the record is still at that version
+//   expectedVersion null      -> create only if nobody has recorded this student/day yet
+//   expectedVersion undefined -> older pages: save without a version check (previous behaviour)
+// Returns { record, notificationError } or { conflict: true, current }.
+async function saveAttendanceRecord(assignedStudent, date, status, remarks, userId, expectedVersion) {
+  let record;
+  if (typeof expectedVersion === 'number') {
+    const versionFilter = expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: expectedVersion };
+    record = await Attendance.findOneAndUpdate(
+      { student: assignedStudent._id, date, ...versionFilter },
+      { $set: { status, remarks, markedBy: userId } },
+      { new: true, runValidators: true }
+    );
+  } else if (expectedVersion === null) {
+    try {
+      record = await Attendance.create({ student: assignedStudent._id, date, status, remarks, markedBy: userId });
+    } catch (err) {
+      if (err.code !== 11000) throw err; // someone recorded this student for the day first
+      record = null;
+    }
+  } else {
+    record = await Attendance.findOneAndUpdate(
+      { student: assignedStudent._id, date },
+      { student: assignedStudent._id, date, status, remarks, markedBy: userId },
+      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+    );
+  }
+  if (!record) {
+    console.warn(`[concurrency] Attendance conflict: student ${assignedStudent._id} on ${date.toISOString().slice(0, 10)} by user ${userId} (sent version ${expectedVersion})`);
+    return { conflict: true, current: await currentAttendance(assignedStudent._id, date) };
+  }
   if (!assignedStudent.parent) return { record, notificationError: null };
   try {
     if (status === 'absent') {
@@ -62,7 +108,7 @@ async function saveAttendanceRecord(assignedStudent, date, status, remarks, user
 // POST /api/attendance   (teacher marks/updates attendance for a student+date)
 exports.markAttendance = async (req, res) => {
   try {
-    const { student: studentId, date: dateValue, status, remarks } = req.body;
+    const { student: studentId, date: dateValue, status, remarks, version } = req.body;
     if (!mongoose.isObjectIdOrHexString(studentId)) {
       return res.status(400).json({ message: 'Choose a valid student.' });
     }
@@ -70,6 +116,8 @@ exports.markAttendance = async (req, res) => {
     if (!date) return res.status(400).json({ message: 'Choose a valid attendance date.' });
     const inputError = attendanceInputError({ student: studentId, status, remarks });
     if (inputError) return res.status(400).json({ message: inputError });
+    const versionError = attendanceVersionError(version);
+    if (versionError) return res.status(400).json({ message: versionError });
     const assignedStudent = await Student.findOne({
       _id: studentId,
       teacher: req.user._id,
@@ -77,7 +125,17 @@ exports.markAttendance = async (req, res) => {
     });
     if (!assignedStudent) return res.status(404).json({ message: 'Assigned active student not found.' });
 
-    const { record, notificationError } = await saveAttendanceRecord(assignedStudent, date, status, remarks, req.user._id);
+    const result = await saveAttendanceRecord(assignedStudent, date, status, remarks, req.user._id, version);
+    if (result.conflict) {
+      await logActivity(req.user._id, 'edit-conflict', `attendance for ${assignedStudent.name} on ${dateValue}: an outdated save was refused`);
+      return res.status(409).json({
+        code: 'VERSION_CONFLICT',
+        title: 'Record Update Conflict',
+        message: `Another user has modified ${assignedStudent.name}'s attendance for ${dateValue} while you were editing it. Please reload the latest information before making further changes.`,
+        conflicts: [{ student: String(assignedStudent._id), name: assignedStudent.name, current: result.current }],
+      });
+    }
+    const { record, notificationError } = result;
     if (notificationError) {
       return res.status(500).json({
         message: 'Attendance was saved, but the parent notification could not be updated.',
@@ -105,6 +163,8 @@ exports.markAttendanceBulk = async (req, res) => {
     for (const record of records) {
       const inputError = attendanceInputError(record || {});
       if (inputError) return res.status(400).json({ message: inputError });
+      const versionError = attendanceVersionError(record.version);
+      if (versionError) return res.status(400).json({ message: versionError });
       if (seen.has(String(record.student))) return res.status(400).json({ message: 'Each student can appear only once per save.' });
       seen.add(String(record.student));
     }
@@ -114,14 +174,21 @@ exports.markAttendanceBulk = async (req, res) => {
     const saved = [];
     const failed = [];
     const warnings = [];
-    for (const { student: studentId, status, remarks } of records) {
+    const conflicts = [];
+    for (const { student: studentId, status, remarks, version } of records) {
       const assignedStudent = byId.get(String(studentId));
       if (!assignedStudent) {
         failed.push({ student: String(studentId), message: 'Not one of your active students.' });
         continue;
       }
       try {
-        const { record, notificationError } = await saveAttendanceRecord(assignedStudent, date, status, remarks, req.user._id);
+        const result = await saveAttendanceRecord(assignedStudent, date, status, remarks, req.user._id, version);
+        if (result.conflict) {
+          conflicts.push({ student: String(assignedStudent._id), name: assignedStudent.name, current: result.current });
+          failed.push({ student: String(assignedStudent._id), name: assignedStudent.name, code: 'VERSION_CONFLICT', message: 'Changed by someone else. Reload to see the latest.' });
+          continue;
+        }
+        const { record, notificationError } = result;
         saved.push({ student: String(assignedStudent._id), attendance: record });
         if (notificationError) warnings.push({ student: String(assignedStudent._id), name: assignedStudent.name, message: 'Saved, but the parent notification could not be updated.' });
       } catch (err) {
@@ -130,7 +197,11 @@ exports.markAttendanceBulk = async (req, res) => {
       }
     }
     if (saved.length) await logActivity(req.user._id, 'attendance-bulk-marked', `${saved.length} students on ${dateValue}`);
-    res.json({ saved, failed, warnings });
+    if (conflicts.length) {
+      await logActivity(req.user._id, 'edit-conflict', `attendance on ${dateValue}: ${conflicts.length} outdated change${conflicts.length === 1 ? ' was' : 's were'} refused`);
+    }
+    // Rows that conflicted were not saved; the rest were. The page shows the conflicts to resolve.
+    res.json({ saved, failed, warnings, conflicts });
   } catch (err) {
     console.error('[attendance] Bulk save failed:', err.message);
     res.status(500).json({ message: 'Could not save attendance.' });

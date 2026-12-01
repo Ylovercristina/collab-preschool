@@ -158,12 +158,18 @@ editUserForm.addEventListener('submit', async (event) => {
   const submitButton = editUserForm.querySelector('[type="submit"]');
   submitButton.disabled = true;
   try {
-    await api.putFormData(`/users/${encodeURIComponent(editUserId)}`, formData, { version: loadedEditUser && loadedEditUser.updatedAt });
+    await api.putFormData(`/users/${encodeURIComponent(editUserId)}`, formData, { version: recordVersion(loadedEditUser) });
     showMsg(document.getElementById('editUserMessage'), 'User updated. Returning to Accounts...', 'success');
     window.setTimeout(() => { window.location.href = accountsUrl; }, 900);
   } catch (err) {
-    showMsg(document.getElementById('editUserMessage'), err.message);
     submitButton.disabled = false;
+    if (RecordConflict.handle(err, {
+      loaded: loadedEditUser,
+      // Reloading the page fetches the latest account; the edit lock is released and taken again.
+      onReload: () => window.location.reload(),
+      onCancel: () => { window.location.href = accountsUrl; },
+    })) return;
+    showMsg(document.getElementById('editUserMessage'), err.message);
   }
 });
 

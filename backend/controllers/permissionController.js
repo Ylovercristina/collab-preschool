@@ -75,6 +75,7 @@ exports.overview = async (req, res) => {
       access: accessSummary(permissions),
       isSelf: user._id.equals(req.user._id),
       updatedAt: user.updatedAt,
+      __v: user.__v || 0, // record version for optimistic locking
     };
   }));
   res.json({

@@ -91,6 +91,8 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+userSchema.plugin(require('./plugins/recordVersion'));
+userSchema.add(require('./recordLock'));
 
 // `name` is the display form of the name parts; derive it so the two can never disagree.
 // Accounts created without parts (e.g. Google sign-up) keep the name they were given.

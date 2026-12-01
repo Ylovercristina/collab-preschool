@@ -29,5 +29,7 @@ const paymentSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+paymentSchema.plugin(require('./plugins/recordVersion'));
+paymentSchema.add(require('./recordLock'));
 
 module.exports = mongoose.model('Payment', paymentSchema);

@@ -467,7 +467,7 @@ async function openManagedRecordForm(record = null) {
           values.password = document.getElementById('managedPassword').value;
         }
         const response = isEditing
-          ? await api.patch(`${endpoint}/${record._id}`, values, { version: record.updatedAt })
+          ? await api.patch(`${endpoint}/${record._id}`, values, { version: recordVersion(record) })
           : await api.post(endpoint, values);
         savedRecord = response.teacher;
       } else {
@@ -483,7 +483,7 @@ async function openManagedRecordForm(record = null) {
           notes: document.getElementById('managedNotes').value.trim(),
         };
         const response = isEditing
-          ? await api.patch(`${endpoint}/${record._id}`, values, { version: record.updatedAt })
+          ? await api.patch(`${endpoint}/${record._id}`, values, { version: recordVersion(record) })
           : await api.post(endpoint, values);
         savedRecord = response.student;
       }
@@ -493,6 +493,15 @@ async function openManagedRecordForm(record = null) {
       openManagedRecordDetails(selectedManagedRecord);
       document.getElementById('recordsMessage').textContent = '';
     } catch (err) {
+      if (isEditing && RecordConflict.handle(err, {
+        loaded: record,
+        onReload: async () => {
+          Modal.close();
+          await reloadManagedRecords(record._id);
+          if (selectedManagedRecord) await openManagedRecordForm(selectedManagedRecord);
+        },
+        onCancel: () => Modal.close(),
+      })) return;
       showMsg(formMessage, err.message);
     }
   });

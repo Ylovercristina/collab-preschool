@@ -14,6 +14,7 @@ const feeSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+feeSchema.plugin(require('./plugins/recordVersion'));
 
 feeSchema.methods.recomputeStatus = function () {
   if (this.amountPaid <= 0) this.status = 'unpaid';

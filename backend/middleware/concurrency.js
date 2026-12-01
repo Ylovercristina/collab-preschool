@@ -4,13 +4,16 @@ const mongoose = require('mongoose');
 // Database concurrency control
 //
 // 1) versionGuard — optimistic locking for edits.
-//    The browser sends the record version it loaded (its `updatedAt`) in the X-Record-Version
-//    header. Before the controller runs, the version is claimed with one atomic
-//    compare-and-set: { _id, updatedAt: <loaded version> } -> updatedAt = <new version>.
+//    Every record carries an integer version (`__v`, raised on every change by
+//    models/plugins/recordVersion.js). The browser sends the version it loaded in the
+//    X-Record-Version header. Before the controller runs, the version is claimed with one atomic
+//    compare-and-set: { _id, __v: <loaded version> } -> __v = <loaded version + 1>.
 //    If someone else saved first, nothing matches and the request is refused with 409
+//    (code VERSION_CONFLICT, plus the latest copy of the record so the person can review it)
 //    instead of silently overwriting their changes. Two simultaneous saves of the same
 //    version can never both win. If the controller then rejects the request (4xx/5xx),
 //    the claim is undone so the user can fix the form and save again.
+//    Older pages that send the record's `updatedAt` (an ISO date) are still understood.
 //
 // 2) exclusiveLock — a short-lived lock on one document for multi-step operations that read,
 //    check and then write (e.g. recording a payment against a fee balance). Taking the lock is a
@@ -19,12 +22,45 @@ const mongoose = require('mongoose');
 
 const VERSION_HEADER = 'x-record-version';
 
-function conflict(res, label, current) {
+// Fields never sent back with a conflict (internal, large, or not part of the edit form).
+const CONFLICT_HIDDEN_FIELDS = ['lock', 'lockedBy', 'lockedAt', 'editingBy', 'documents', 'paymentLock', 'identityKey'];
+
+async function conflict(req, res, Model, _id, label) {
+  let current = null;
+  try {
+    // A normal Mongoose read, so fields hidden from the API (passwords, codes) stay hidden.
+    const doc = await Model.findById(_id);
+    if (doc) {
+      current = doc.toJSON();
+      CONFLICT_HIDDEN_FIELDS.forEach((field) => delete current[field]);
+    }
+  } catch (err) {
+    console.error('[concurrency] Could not load the latest record for a conflict:', err.message);
+  }
+  // Ids and versions only: no record contents in the server log.
+  console.warn(`[concurrency] Version conflict: ${Model.modelName} ${_id} by user ${req.user ? req.user._id : 'unknown'}`
+    + ` (sent ${req.get(VERSION_HEADER)}, current ${current ? current.__v : 'n/a'})`);
+  if (req.user) {
+    const logActivity = require('../utils/logActivity');
+    logActivity(req.user._id, 'edit-conflict', `${label} ${_id}: an outdated save was refused`);
+  }
   return res.status(409).json({
     code: 'VERSION_CONFLICT',
-    message: `This ${label} was changed by someone else after you opened it. Reload to see the latest version, then make your changes again.`,
-    currentVersion: current || null,
+    title: 'Record Update Conflict',
+    message: `Another user has modified this ${label} while you were editing it. Please reload the latest information before making further changes.`,
+    currentVersion: current ? current.__v ?? 0 : null,
+    currentUpdatedAt: current ? current.updatedAt : null,
+    current,
   });
+}
+
+// Parses the header: a whole number is a record version; an ISO date is the older updatedAt form.
+function readVersion(raw) {
+  const text = String(raw).trim();
+  if (/^\d{1,9}$/.test(text)) return { kind: 'number', value: Number(text) };
+  const date = new Date(text);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(text) || Number.isNaN(date.getTime())) return null;
+  return { kind: 'date', value: date };
 }
 
 function versionGuard(Model, { param = 'id', label = 'record', lock = null } = {}) {
@@ -46,29 +82,45 @@ function versionGuard(Model, { param = 'id', label = 'record', lock = null } = {
       }
     }
     const raw = req.get(VERSION_HEADER);
-    if (!raw) return next(); // older clients / quick actions without a loaded version
-    const expected = new Date(raw);
-    if (Number.isNaN(expected.getTime())) {
+    // Quick actions that never loaded the record (e.g. moving a student to another class) send
+    // no version; they are still covered by the edit-lock check above and by atomic writes.
+    if (!raw) return next();
+    const version = readVersion(raw);
+    if (!version) {
       return res.status(400).json({ message: 'The record version sent with this change is not valid. Reload and try again.' });
     }
     try {
       const _id = new mongoose.Types.ObjectId(String(id));
-      // A strictly newer timestamp, so the next version always differs from the one claimed.
-      const claimed = new Date(Math.max(Date.now(), expected.getTime() + 1));
-      // Raw collection update: no Mongoose hooks or timestamps interfere with the compare-and-set.
-      const result = await Model.collection.updateOne(
-        { _id, updatedAt: expected },
-        { $set: { updatedAt: claimed } }
-      );
-      if (result.matchedCount === 0) {
-        const current = await Model.collection.findOne({ _id }, { projection: { updatedAt: 1 } });
-        if (!current) return next(); // let the controller answer "not found"
-        return conflict(res, label, current.updatedAt);
+      let filter;
+      if (version.kind === 'number') {
+        // Records saved before versions were tracked have no __v: that is version 0.
+        filter = version.value === 0
+          ? { _id, $or: [{ __v: 0 }, { __v: { $exists: false } }] }
+          : { _id, __v: version.value };
+      } else {
+        filter = { _id, updatedAt: version.value };
       }
+      const now = new Date();
+      // Raw collection update: no Mongoose hooks or timestamps interfere with the compare-and-set.
+      // It returns the record as it was, so a rejected change can be put back exactly.
+      const before = await Model.collection.findOneAndUpdate(
+        filter,
+        [{ $set: { __v: { $add: [{ $ifNull: ['$__v', 0] }, 1] }, updatedAt: { $max: [now, { $add: ['$updatedAt', 1] }] } } }],
+        { returnDocument: 'before', projection: { __v: 1, updatedAt: 1 } }
+      );
+      if (!before) {
+        if (!await Model.collection.countDocuments({ _id }, { limit: 1 })) return next(); // let the controller answer "not found"
+        return conflict(req, res, Model, _id, label);
+      }
+      const claimedVersion = (before.__v || 0) + 1;
       // If the change is rejected, give the version back so the user can correct and retry.
+      // Only when nothing else changed the record since the claim (still the claimed version).
       res.on('finish', () => {
         if (res.statusCode < 400) return;
-        Model.collection.updateOne({ _id, updatedAt: claimed }, { $set: { updatedAt: expected } })
+        const restore = before.__v === undefined
+          ? { $unset: { __v: '' }, $set: { updatedAt: before.updatedAt } }
+          : { $set: { __v: before.__v, updatedAt: before.updatedAt } };
+        Model.collection.updateOne({ _id, __v: claimedVersion }, restore)
           .catch((err) => console.error('[concurrency] Could not release version claim:', err.message));
       });
       return next();

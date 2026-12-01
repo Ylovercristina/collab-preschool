@@ -50,6 +50,8 @@ const studentSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+studentSchema.plugin(require('./plugins/recordVersion'));
+studentSchema.add(require('./recordLock'));
 
 // Any save that archives or restores a student (e.g. the Edit Student status field) keeps archivedAt in step.
 studentSchema.pre('save', function syncArchivedAt(next) {

@@ -2069,13 +2069,14 @@ const CALENDAR_AUDIENCE_FILTERS = [
 ];
 
 class EventsCalendar {
-  constructor({ containerId, events = [], canManage = false, onDeleteEvent, onEventAdded, onEventUpdated, canEditEvent, canDeleteEvent }) {
+  constructor({ containerId, events = [], canManage = false, onDeleteEvent, onEventAdded, onEventUpdated, reloadEvents, canEditEvent, canDeleteEvent }) {
     this.container = document.getElementById(containerId);
     this.events = events;
     this.canManage = canManage;
     this.onDeleteEvent = onDeleteEvent;
     this.onEventAdded = onEventAdded;
     this.onEventUpdated = onEventUpdated;
+    this.reloadEvents = reloadEvents;
     this.canEditEventFn = canEditEvent;
     this.canDeleteEventFn = canDeleteEvent;
     this.currentDate = new Date();
@@ -2397,9 +2398,19 @@ class EventsCalendar {
           location: venuePicker.getLocation(),
           audience: document.getElementById('editEventAudience').value,
           description: document.getElementById('editEventDescription').value.trim(),
-        }, ev.updatedAt);
+        }, recordVersion(ev));
         Modal.close();
       } catch (err) {
+        if (RecordConflict.handle(err, {
+          loaded: ev,
+          onReload: async () => {
+            Modal.close();
+            if (typeof this.reloadEvents === 'function') await this.reloadEvents();
+            const latest = this.events.find((item) => String(item._id) === String(ev._id));
+            if (latest) await this.showEditEvent(latest);
+          },
+          onCancel: () => Modal.close(),
+        })) return;
         showMsg(msg, err.message);
       }
     });
@@ -3091,11 +3102,21 @@ async function openEditStudentModal(student, onSaved, { teacherMode = false } = 
 
     let updatedStudent;
     try {
-      ({ student: updatedStudent } = await api.patch(`/students/${student._id}`, payload, { version: student.updatedAt }));
+      ({ student: updatedStudent } = await api.patch(`/students/${student._id}`, payload, { version: recordVersion(student) }));
     } catch (err) {
-      showMsg(msg, err.message);
       saveButton.disabled = false;
       saveButton.textContent = 'Save Changes';
+      if (RecordConflict.handle(err, {
+        loaded: student,
+        onReload: async () => {
+          Modal.close();
+          const { student: latest } = await api.get(`/students/${student._id}`);
+          if (onSaved) await onSaved(latest);
+          await openEditStudentModal(latest, onSaved, { teacherMode });
+        },
+        onCancel: () => Modal.close(),
+      })) return;
+      showMsg(msg, err.message);
       return;
     }
 
@@ -3172,13 +3193,24 @@ async function openPickupFormModal({ studentId, pickup = null }, onSaved) {
 
     try {
       if (isEditing) {
-        await api.patch(`/pickup/${pickup._id}`, payload, { version: pickup.updatedAt });
+        await api.patch(`/pickup/${pickup._id}`, payload, { version: recordVersion(pickup) });
       } else {
         await api.post('/pickup', { student: studentId, ...payload });
       }
       Modal.close();
       if (onSaved) onSaved();
     } catch (err) {
+      if (isEditing && RecordConflict.handle(err, {
+        loaded: pickup,
+        onReload: async () => {
+          Modal.close();
+          const { authorizations } = await api.get(`/pickup/student/${studentId || pickup.student}`);
+          const latest = (authorizations || []).find((item) => String(item._id) === String(pickup._id));
+          if (onSaved) onSaved();
+          if (latest) await openPickupFormModal({ studentId, pickup: latest }, onSaved);
+        },
+        onCancel: () => Modal.close(),
+      })) return;
       showMsg(msg, err.message);
     }
   });

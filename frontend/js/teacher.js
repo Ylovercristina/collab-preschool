@@ -429,7 +429,13 @@ function recordAttendanceEdit(row, value) {
   const id = String(row.student.id);
   const saved = savedAttendanceValue(row);
   if (value.status === saved.status && value.remarks.trim() === saved.remarks.trim()) attendanceEdits.delete(id);
-  else attendanceEdits.set(id, value);
+  else {
+    // Remember the record as it was when this row was first changed (its version and contents),
+    // so a background refresh can never make an outdated change look current.
+    const previous = attendanceEdits.get(id);
+    const base = previous ? { version: previous.version, baseline: previous.baseline } : { version: attendanceVersion(row), baseline: row.attendance || null };
+    attendanceEdits.set(id, { ...value, ...base });
+  }
   attendanceRowErrors.delete(id);
   updateAttendanceSaveBar();
 }
@@ -530,12 +536,14 @@ function renderAttendanceRows() {
           date: attendanceLoadedDate,
           status: statusSelect.value,
           remarks: remarksInput.value.trim(),
+          version: editedAttendanceVersion(String(row.student.id), row),
         });
         attendanceEdits.delete(String(row.student.id));
         await loadAttendance();
       } catch (err) {
         state.textContent = 'Not saved';
         saveButton.disabled = false;
+        if (showAttendanceConflicts(err, (err.data && err.data.conflicts) || [])) return;
         showMsg(document.getElementById('attendanceMessage'), err.message);
       }
     });
@@ -543,22 +551,96 @@ function renderAttendanceRows() {
   updateAttendanceSaveBar();
 }
 
+// The version of a student's attendance when the roster was loaded: the record's version number,
+// or null when nothing was recorded yet. The server refuses the save if it changed since (409).
+function attendanceVersion(row) {
+  if (!row || !row.attendance) return null;
+  return Number.isInteger(row.attendance.__v) ? row.attendance.__v : 0;
+}
+
+// The version captured when the row was first edited (falls back to the roster's copy).
+function editedAttendanceVersion(studentId, row) {
+  const edit = attendanceEdits.get(String(studentId));
+  return edit && edit.version !== undefined ? edit.version : attendanceVersion(row);
+}
+
+const ATTENDANCE_STATUS_LABELS = { present: 'Present', absent: 'Absent', late: 'Late', tardy: 'Tardy', excused: 'Excused' };
+
+function attendanceSummary(record, { withAuthor = false } = {}) {
+  if (!record) return 'Not recorded';
+  const status = ATTENDANCE_STATUS_LABELS[record.status] || record.status;
+  const remarks = record.remarks ? ` — ${record.remarks}` : '';
+  const author = withAuthor && record.markedBy ? ` (marked by ${record.markedBy})` : '';
+  return `${status}${remarks}${author}`;
+}
+
+// Shows the "Record Update Conflict" pop-up for attendance rows someone else changed first.
+// Reload Latest Data drops your unsaved change for just those students and loads what was saved;
+// Cancel Editing keeps your changes on screen (nothing is saved or overwritten).
+function showAttendanceConflicts(error, conflicts) {
+  if (!conflicts.length) return false;
+  const rows = conflicts.map((item) => {
+    const row = attendanceRoster.find((entry) => String(entry.student.id) === String(item.student));
+    const edit = attendanceEdits.get(String(item.student));
+    const opened = edit && edit.baseline !== undefined ? edit.baseline : row && row.attendance;
+    return {
+      field: item.name || (row && row.student.name) || 'Student',
+      before: attendanceSummary(opened),
+      after: attendanceSummary(item.current, { withAuthor: true }),
+    };
+  });
+  const names = rows.map((row) => row.field).join(', ');
+  const conflictError = error && error.status === 409 ? error : Object.assign(new Error('Record Update Conflict'), {
+    status: 409,
+    code: 'VERSION_CONFLICT',
+    data: {
+      message: `Another user has modified the attendance of ${names} while you were editing it. Please reload the latest information before making further changes.`,
+    },
+  });
+  conflicts.forEach((item) => attendanceRowErrors.set(String(item.student), 'Changed by someone else. Reload to see the latest.'));
+  renderAttendanceRows();
+  return RecordConflict.handle(conflictError, {
+    rows,
+    onReload: async () => {
+      conflicts.forEach((item) => {
+        attendanceEdits.delete(String(item.student));
+        attendanceRowErrors.delete(String(item.student));
+      });
+      await loadAttendance({ keepMessage: true });
+      showToast('Latest attendance loaded. Review it and save again if needed.');
+    },
+    onCancel: () => {},
+  });
+}
+
 async function saveAllAttendance() {
   const message = document.getElementById('attendanceMessage');
   message.textContent = '';
+  const rosterRow = (studentId) => attendanceRoster.find((row) => String(row.student.id) === String(studentId));
   // Anyone left without a status defaults to present, so a full-attendance day is one click.
   const records = [
-    ...[...attendanceEdits.entries()].map(([student, value]) => ({ student, status: value.status || 'present', remarks: value.remarks.trim() })),
-    ...unmarkedAttendanceRows().map((row) => ({ student: String(row.student.id), status: 'present', remarks: '' })),
+    ...[...attendanceEdits.entries()].map(([student, value]) => ({
+      student, status: value.status || 'present', remarks: value.remarks.trim(), version: editedAttendanceVersion(student, rosterRow(student)),
+    })),
+    ...unmarkedAttendanceRows().map((row) => ({ student: String(row.student.id), status: 'present', remarks: '', version: attendanceVersion(row) })),
   ];
   if (!records.length) return;
   const button = document.getElementById('attendanceSaveAll');
   setButtonLoading(button, true, `Saving ${records.length}`);
   try {
-    const { saved, failed, warnings } = await api.post('/attendance/bulk', { date: attendanceLoadedDate, records });
+    const { saved, failed, warnings, conflicts = [] } = await api.post('/attendance/bulk', { date: attendanceLoadedDate, records });
     saved.forEach(({ student }) => attendanceEdits.delete(String(student)));
     attendanceRowErrors = new Map(failed.map((item) => [String(item.student), item.message]));
     setButtonLoading(button, false);
+    if (conflicts.length) {
+      // Refresh the saved rows; the conflicted rows keep your changes (and the version you started
+      // from), so saving them again is refused until you reload or change them deliberately.
+      await loadAttendance({ keepMessage: true });
+      showAttendanceConflicts(null, conflicts);
+      showMsg(message, `Saved ${saved.length} of ${records.length}. ${conflicts.length} student${conflicts.length === 1 ? ' was' : 's were'} changed by someone else, so your change${conflicts.length === 1 ? ' was' : 's were'} not saved.`);
+      if (warnings.length) showToast(`${warnings.length} parent notification${warnings.length === 1 ? '' : 's'} could not be updated.`, 'error');
+      return;
+    }
     await loadAttendance({ keepMessage: true });
     if (failed.length) {
       const names = failed.map((item) => item.name || attendanceRoster.find((row) => String(row.student.id) === String(item.student))?.student.name || 'A student');
@@ -1810,7 +1892,7 @@ document.getElementById('progressForm').addEventListener('submit', async (e) => 
   try {
     if (editingProgressEntry) {
       form.append('removeAttachments', JSON.stringify([...removedProgressPhotoIds]));
-      await api.patch(`/progress/${editingProgressEntry._id}`, form, { version: editingProgressEntry.updatedAt });
+      await api.patch(`/progress/${editingProgressEntry._id}`, form, { version: recordVersion(editingProgressEntry) });
       showToast('Progress record updated.');
     } else {
       form.append('student', sid);
@@ -1822,6 +1904,21 @@ document.getElementById('progressForm').addEventListener('submit', async (e) => 
     await renderProgressList();
   } catch (err) {
     setButtonLoading(button, false);
+    const conflictedEntry = editingProgressEntry;
+    if (conflictedEntry && RecordConflict.handle(err, {
+      loaded: conflictedEntry,
+      onReload: async () => {
+        resetProgressEdit();
+        message.textContent = '';
+        await renderProgressList();
+        const latest = progressEntriesForStudent.find((item) => item._id === conflictedEntry._id);
+        if (latest) await editProgressEntry(latest);
+      },
+      onCancel: () => {
+        resetProgressEdit();
+        message.textContent = '';
+      },
+    })) return;
     showMsg(message, err.message);
   }
 });
@@ -2212,6 +2309,7 @@ async function loadEvents() {
         await api.patch(`/events/${eventId}`, updates, { version });
         await loadEvents();
       },
+      reloadEvents: () => loadEvents(),
       canEditEvent: (event) => {
         const ownerId = event.createdBy?._id || event.createdBy;
         return String(ownerId) === String(user.id)

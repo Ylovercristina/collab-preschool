@@ -47,5 +47,7 @@ const eventSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+eventSchema.plugin(require('./plugins/recordVersion'));
+eventSchema.add(require('./recordLock'));
 
 module.exports = mongoose.model('Event', eventSchema);

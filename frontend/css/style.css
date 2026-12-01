@@ -4015,3 +4015,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .activity-log-mine[hidden], .activity-log-filters [hidden] { display: none; }
 .records-filterbar .activity-log-mine input { flex: none; min-width: 0; width: auto; padding: 0; }
 .activity-log-more { display: flex; justify-content: center; margin-top: 14px; }
+
+/* ---------- Concurrency: update-conflict pop-up ---------- */
+.record-conflict-dialog { width: min(620px, calc(100% - 32px)); }
+.record-conflict-dialog .credential-manager-header h2 { color: var(--amber); }
+.record-conflict-meta { margin: 0 0 8px; color: var(--ink-muted); font-size: 13px; }
+.record-conflict-meta:empty { display: none; }
+.record-conflict-review { max-height: 260px; overflow: auto; margin: 4px 0 12px; }
+.record-conflict-review p { margin: 0; font-size: 13.5px; color: var(--ink-muted); }
+.record-conflict-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.record-conflict-table th, .record-conflict-table td { padding: 6px 8px; border-bottom: 1px solid var(--amber-border); text-align: left; vertical-align: top; word-break: break-word; }
+.record-conflict-table th { background: var(--amber-light); font-weight: 600; }
+.record-conflict-actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* "Concurrency Locking Info" box in the "is editing this" pop-up (mirrors the database view) */
+.lock-info-box {
+  margin: 4px 0 12px; padding: 10px 14px; border-radius: 8px; background: #001E2B; color: #E8EDEB;
+  font-family: Consolas, "Courier New", monospace; font-size: 13px; line-height: 1.6; overflow-x: auto;
+}
+.lock-info-box[hidden] { display: none; }
+.lock-info-title { display: flex; align-items: center; gap: 8px; color: #FFC010; font-family: "Segoe UI", Arial, sans-serif; font-size: 13.5px; margin-bottom: 2px; }
+.lock-info-key { color: #E8EDEB; font-weight: 600; }
+.lock-info-number { color: #E8EDEB; }
+.lock-info-string { color: #00ED64; }
+.lock-info-date { color: #6FB7FF; }

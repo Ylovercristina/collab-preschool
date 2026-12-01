@@ -17,5 +17,7 @@ const pickupAuthorizationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+pickupAuthorizationSchema.plugin(require('./plugins/recordVersion'));
+pickupAuthorizationSchema.add(require('./recordLock'));
 
 module.exports = mongoose.model('PickupAuthorization', pickupAuthorizationSchema);

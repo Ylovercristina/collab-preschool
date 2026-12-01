@@ -14,6 +14,8 @@ const classroomSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+classroomSchema.plugin(require('./plugins/recordVersion'));
+classroomSchema.add(require('./recordLock'));
 
 classroomSchema.pre('validate', function setNameKey(next) {
   this.nameKey = String(this.name || '').trim().toLowerCase();

@@ -39,6 +39,8 @@ const academicProgressSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+academicProgressSchema.plugin(require('./plugins/recordVersion'));
+academicProgressSchema.add(require('./recordLock'));
 
 academicProgressSchema.index({ student: 1, entryType: 1, periodStart: 1 });
 

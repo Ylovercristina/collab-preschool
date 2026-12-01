@@ -129,13 +129,23 @@ async function openClassForm(classroom = {}) {
       description: document.getElementById('classDescriptionInput').value.trim(),
     };
     try {
-      if (isEdit) await api.patch(`/classes/${classroom._id}`, body, { version: classroom.updatedAt });
+      if (isEdit) await api.patch(`/classes/${classroom._id}`, body, { version: recordVersion(classroom) });
       else await api.post('/classes', body);
       Modal.close();
       showToast(isEdit ? 'Class updated.' : 'Class created.');
       await loadClasses();
     } catch (err) {
       setButtonLoading(button, false);
+      if (RecordConflict.handle(err, {
+        loaded: classroom,
+        onReload: async () => {
+          Modal.close();
+          await loadClasses();
+          const latest = managedClasses.find((item) => item._id === classroom._id);
+          if (latest) await openClassForm(latest);
+        },
+        onCancel: () => Modal.close(),
+      })) return;
       showMsg(formMessage, err.message);
     }
   });

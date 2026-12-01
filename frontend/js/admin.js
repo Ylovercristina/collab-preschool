@@ -1782,10 +1782,19 @@ async function openEditPaymentModal(fee, payment, totalPaid) {
         amountPaid,
         datePaid: document.getElementById('editPaymentDate').value,
         remarks: document.getElementById('editPaymentRemarks').value.trim(),
-      }, { version: payment.updatedAt });
+      }, { version: recordVersion(payment) });
       await loadFees();
       Modal.close();
     } catch (err) {
+      if (RecordConflict.handle(err, {
+        loaded: payment,
+        onReload: async () => {
+          Modal.close();
+          await loadFees();
+          showToast('Latest payment information loaded. Open the payment again to make your changes.');
+        },
+        onCancel: () => Modal.close(),
+      })) return;
       showMsg(msg, err.message);
     }
   });
@@ -1852,6 +1861,7 @@ async function loadEvents() {
         await api.patch(`/events/${eventId}`, updates, { version });
         await loadEvents();
       },
+      reloadEvents: () => loadEvents(),
     });
   } else {
     adminCalendar.setEvents(calendarEvents);

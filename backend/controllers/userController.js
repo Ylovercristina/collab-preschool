@@ -22,6 +22,7 @@ function publicUser(u) {
     emailVerifiedBy: u.emailVerifiedBy || null,
     createdAt: u.createdAt,
     updatedAt: u.updatedAt,
+    __v: u.__v || 0, // record version for optimistic locking
   };
 }
 
@@ -44,7 +45,8 @@ function profileUser(user) {
     address: user.address || '',
     avatar: user.avatar || null,
     childrenNames: user.role === 'parent' ? user.childrenNames || [] : [],
-    updatedAt: user.updatedAt, // record version for optimistic locking
+    updatedAt: user.updatedAt,
+    __v: user.__v || 0, // record version for optimistic locking
   };
 }
 

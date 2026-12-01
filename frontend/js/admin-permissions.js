@@ -201,22 +201,24 @@ function renderRbacUserEditor() {
     }
     button.disabled = true;
     try {
-      const result = await api.put(`/permissions/users/${row.id}`, body, { version: row.updatedAt });
+      const result = await api.put(`/permissions/users/${row.id}`, body, { version: recordVersion(row) });
       showToast(result.message);
       await loadRbac();
       if (typeof loadUsers === 'function') loadUsers().catch(() => {});
     } catch (err) {
-      showMsg(message, err.message);
       button.disabled = false;
+      if (RecordConflict.handle(err, { loaded: row, onReload: () => loadRbac(), onCancel: () => loadRbac() })) return;
+      showMsg(message, err.message);
     }
   });
 
   editor.querySelector('#rbacUserReset')?.addEventListener('click', async () => {
     try {
-      const result = await api.put(`/permissions/users/${row.id}`, { reset: true }, { version: row.updatedAt });
+      const result = await api.put(`/permissions/users/${row.id}`, { reset: true }, { version: recordVersion(row) });
       showToast(result.message);
       await loadRbac();
     } catch (err) {
+      if (RecordConflict.handle(err, { loaded: row, onReload: () => loadRbac(), onCancel: () => loadRbac() })) return;
       showMsg(document.getElementById('rbacUserMessage'), err.message);
     }
   });

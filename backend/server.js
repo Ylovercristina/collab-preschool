@@ -76,6 +76,14 @@ app.use((err, req, res, next) => {
   if (err.name === 'CastError') {
     return res.status(400).json({ message: `Invalid value for ${err.path === '_id' ? 'ID' : err.path}.` });
   }
+  // A save raced with another change to the same record (Mongoose optimistic concurrency).
+  if (err.name === 'VersionError') {
+    return res.status(409).json({
+      code: 'VERSION_CONFLICT',
+      title: 'Record Update Conflict',
+      message: 'Another user has modified this record while you were editing it. Please reload the latest information before making further changes.',
+    });
+  }
   if (err.name === 'ValidationError') {
     return res.status(400).json({ message: err.message });
   }
@@ -111,5 +119,7 @@ connectDB().then(async () => {
   startArchivedAccountPurge();
   // Daily automatic database backup (newest 14 kept).
   startAutomaticBackups();
+  // Clears "being edited by" markers on records whose edit lock has expired (checked every minute).
+  require('./services/editLockService').startEditMarkerSweep();
   app.listen(PORT, () => console.log(`[server] Play-is-School API running on port ${PORT}`));
 });
