@@ -9,6 +9,7 @@ const { queueEmailDelivery } = require('../services/emailDelivery');
 const logActivity = require('../utils/logActivity');
 const { eventMapsUrl } = require('../utils/eventMaps');
 const { isRealCalendarDate, escapeRegex } = require('../utils/validation');
+const { canonicalClassNames } = require('../utils/classAssignment');
 
 const MAX_EVENT_YEARS_AHEAD = 5;
 const {
@@ -286,6 +287,7 @@ exports.createEvent = async (req, res) => {
   try {
     const validated = validateEvent(req.body);
     if (validated.error) return res.status(400).json({ message: validated.error });
+    validated.value.targetClasses = await canonicalClassNames(validated.value.targetClasses);
     const duplicate = await findDuplicateEvent(validated.value);
     if (duplicate) return res.status(409).json({ message: duplicateEventMessage(duplicate) });
     const values = { ...validated.value, createdBy: req.user._id };
@@ -352,6 +354,7 @@ exports.updateEvent = async (req, res) => {
       audience: req.body.audience === undefined ? (event.audience || 'parents') : req.body.audience,
     });
     if (validated.error) return res.status(400).json({ message: validated.error });
+    validated.value.targetClasses = await canonicalClassNames(validated.value.targetClasses);
     const duplicate = await findDuplicateEvent(validated.value, event._id);
     if (duplicate) return res.status(409).json({ message: duplicateEventMessage(duplicate) });
     if (req.user.role === 'teacher') {

@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 const Classroom = require('../models/Classroom');
 const Student = require('../models/Student');
 const User = require('../models/User');
+const Event = require('../models/Event');
+const EmergencyAlert = require('../models/EmergencyAlert');
+const EnrollmentApplication = require('../models/EnrollmentApplication');
 const logActivity = require('../utils/logActivity');
 const { UNASSIGNED, escapeRegex } = require('../utils/classAssignment');
 
@@ -44,6 +47,30 @@ async function applyTeacherToClass(className, teacherId) {
   const update = teacherId ? { $set: { teacher: teacherId } } : { $unset: { teacher: '' } };
   await Student.updateMany({ className: exactName(className) }, update);
   if (teacherId) await syncTeacherAssignedClass(teacherId);
+}
+
+// Class names are stored as text in several collections; a rename must reach all of them
+// or events stop showing to the class and pending applications enrol into a dead name.
+// AcademicProgress.className is left alone on purpose: it records the class at the time of the entry.
+async function renameClassReferences(previousName, nextName) {
+  const match = exactName(previousName);
+  const inArray = { $regex: match.source, $options: 'i' };
+  await Student.updateMany({ className: match }, { $set: { className: nextName } });
+  await User.updateMany({ assignedClass: match }, { $set: { assignedClass: nextName } });
+  await EnrollmentApplication.updateMany(
+    { requestedClass: match, status: { $in: ['pending', 'approving'] } },
+    { $set: { requestedClass: nextName } }
+  );
+  await Event.updateMany(
+    { targetClasses: match },
+    { $set: { 'targetClasses.$[c]': nextName } },
+    { arrayFilters: [{ c: inArray }] }
+  );
+  await EmergencyAlert.updateMany(
+    { affectedClasses: match },
+    { $set: { 'affectedClasses.$[c]': nextName } },
+    { arrayFilters: [{ c: inArray }] }
+  );
 }
 
 // GET /api/classes
@@ -130,10 +157,7 @@ exports.updateClass = async (req, res) => {
     classroom.teacher = nextTeacher || null;
     await classroom.save();
 
-    if (nextName !== previousName) {
-      await Student.updateMany({ className: exactName(previousName) }, { $set: { className: nextName } });
-      await User.updateMany({ assignedClass: exactName(previousName) }, { $set: { assignedClass: nextName } });
-    }
+    if (nextName !== previousName) await renameClassReferences(previousName, nextName);
     if (nextTeacher !== previousTeacher) {
       await applyTeacherToClass(nextName, nextTeacher || null);
       await syncTeacherAssignedClass(previousTeacher);

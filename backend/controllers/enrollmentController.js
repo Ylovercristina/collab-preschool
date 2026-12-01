@@ -2,7 +2,7 @@ const EnrollmentPeriod = require('../models/EnrollmentPeriod');
 const EnrollmentApplication = require('../models/EnrollmentApplication');
 const Student = require('../models/Student');
 const logActivity = require('../utils/logActivity');
-const { resolveClassAssignment } = require('../utils/classAssignment');
+const { resolveClassAssignment, canonicalClassNames } = require('../utils/classAssignment');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { escapeRegex } = require('../utils/validation');
@@ -196,7 +196,9 @@ async function submitApplicationWithPhoto(req, res, markPhotoSaved) {
       birthdate,
       identityKey,
       guardianName,
-      requestedClass: typeof req.body.requestedClass === 'string' ? req.body.requestedClass.trim().slice(0, 80) : '',
+      requestedClass: typeof req.body.requestedClass === 'string'
+        ? ((await canonicalClassNames([req.body.requestedClass.trim().slice(0, 80)]))[0] || '')
+        : '',
       guardianPhone: typeof req.body.guardianPhone === 'string' ? req.body.guardianPhone.trim().slice(0, 30) : '',
       notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 1000) : '',
       studentPhoto: photoRecord(req.file),

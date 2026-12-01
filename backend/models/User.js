@@ -92,6 +92,15 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// `name` is the display form of the name parts; derive it so the two can never disagree.
+// Accounts created without parts (e.g. Google sign-up) keep the name they were given.
+userSchema.pre('validate', function deriveFullName(next) {
+  if (this.firstName || this.lastName) {
+    this.name = [this.firstName, this.middleName, this.lastName].map((part) => String(part || '').trim()).filter(Boolean).join(' ');
+  }
+  next();
+});
+
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
   this.password = await bcrypt.hash(this.password, 10);

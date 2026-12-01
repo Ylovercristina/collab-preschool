@@ -6,6 +6,7 @@ const Student = require('../models/Student');
 const User = require('../models/User');
 const { queueEmailDelivery } = require('../services/emailDelivery');
 const logActivity = require('../utils/logActivity');
+const { canonicalClassNames } = require('../utils/classAssignment');
 
 function escapeHtml(value = '') {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -92,9 +93,7 @@ exports.createAlert = async (req, res) => {
     const safetyInstructions = String(req.body.safetyInstructions || '').trim();
     const title = String(req.body.title || emergencyType).trim();
     const requestedStudents = Array.isArray(req.body.students) ? req.body.students.map(String) : [];
-    const requestedClasses = Array.isArray(req.body.affectedClasses)
-      ? [...new Set(req.body.affectedClasses.map((item) => String(item).trim()).filter(Boolean))]
-      : [];
+    const requestedClasses = await canonicalClassNames(Array.isArray(req.body.affectedClasses) ? req.body.affectedClasses : []);
 
     if (!emergencyType || !title || !description || !safetyInstructions) {
       return res.status(400).json({ message: 'Emergency type, description and safety instructions are required.' });

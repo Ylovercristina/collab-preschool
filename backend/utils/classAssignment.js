@@ -23,6 +23,16 @@ async function resolveClassAssignment(className) {
   return { className: name, teacher: undefined };
 }
 
+// Rewrites class names to the registered Classroom spelling (case-insensitive match),
+// so every collection stores one form of each class name. Unknown names are kept as typed.
+async function canonicalClassNames(names) {
+  const list = [...new Set((names || []).map((item) => String(item || '').trim()).filter(Boolean))];
+  if (!list.length) return [];
+  const classrooms = await Classroom.find({ nameKey: { $in: list.map((item) => item.toLowerCase()) } }).select('name nameKey');
+  const byKey = new Map(classrooms.map((item) => [item.nameKey, item.name]));
+  return [...new Set(list.map((item) => byKey.get(item.toLowerCase()) || item))];
+}
+
 // Applies class rules to a student create/update payload (mutates data).
 // A student in a managed class always gets that class's teacher, which is what grants teacher access.
 // Returns an error message, or '' when the payload is valid.
@@ -55,4 +65,4 @@ async function archivedTeacherError(teacherId, currentTeacherId = '') {
     : '';
 }
 
-module.exports = { UNASSIGNED, escapeRegex, resolveClassAssignment, applyClassToStudentData, archivedTeacherError };
+module.exports = { UNASSIGNED, escapeRegex, canonicalClassNames, resolveClassAssignment, applyClassToStudentData, archivedTeacherError };
